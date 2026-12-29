@@ -1,0 +1,6 @@
+{
+  "name": "Chathub",
+  "description": "Chathub — Fast, private messaging, stories, communities, voice & video calls, and laptop QR linking across phone, tablet, and desktop. Developed by Emmanuel tech.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

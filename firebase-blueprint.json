@@ -1,0 +1,321 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account containing PII, phone verification status, linked Gmail, backup metadata, and app settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "phoneVerified": { "type": "boolean" },
+        "email": { "type": "string", "maxLength": 160 },
+        "about": { "type": "string", "maxLength": 200 },
+        "avatarColor": { "type": "string", "maxLength": 32 },
+        "avatarUrl": { "type": "string", "maxLength": 260000 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "isAdminPhone": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "readReceipts": { "type": "boolean" },
+        "disappearingDefault": { "type": "number" },
+        "themeMode": { "type": "string", "enum": ["light", "dark"] },
+        "chatLockPin": { "type": "string", "maxLength": 16 },
+        "lastBackupLabel": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "phone", "phoneVerified", "role", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public discoverable profile without email or phone PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "about": { "type": "string", "maxLength": 200 },
+        "avatarColor": { "type": "string", "maxLength": 32 },
+        "avatarUrl": { "type": "string", "maxLength": 260000 },
+        "isOnline": { "type": "boolean" },
+        "isDiscoverable": { "type": "boolean" },
+        "isVerified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "avatarColor", "isDiscoverable", "updatedAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "Owner-scoped saved contact entry with optional SMS invite tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "onChathub": { "type": "boolean" },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "invitedViaSms": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "phone", "onChathub", "invitedViaSms", "createdAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Direct message thread, group chat, or community announcement channel.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["direct", "group", "community_announce"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "avatarColor": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantIds": { "type": "array", "description": "Bounded participant UID list (max 50)" },
+        "participantNames": { "type": "array", "description": "Display names matching participants" },
+        "lastMessage": { "type": "string", "maxLength": 300 },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "pinned": { "type": "boolean" },
+        "muted": { "type": "boolean" },
+        "disappearingSeconds": { "type": "number" },
+        "communityId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "title", "createdBy", "participantIds", "lastMessage", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Message inside a chat including text, media metadata, voice note, poll, location, or scheduled note.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "type": { "type": "string", "enum": ["text", "image", "video", "file", "voice", "poll", "location", "system"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "mediaUrl": { "type": "string", "maxLength": 260000 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "fileSize": { "type": "string", "maxLength": 40 },
+        "durationSec": { "type": "number" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToPreview": { "type": "string", "maxLength": 160 },
+        "starred": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "deletedForAll": { "type": "boolean" },
+        "viewOnce": { "type": "boolean" },
+        "viewed": { "type": "boolean" },
+        "pollQuestion": { "type": "string", "maxLength": 200 },
+        "pollOptions": { "type": "array", "description": "Up to 6 poll option strings" },
+        "pollVoteCounts": { "type": "array", "description": "Counts matching pollOptions" },
+        "reactionSummary": { "type": "string", "maxLength": 80 },
+        "scheduledFor": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "senderId", "senderName", "type", "text", "createdAt", "updatedAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "Public status/story post supporting likes, comments, reshares, and saves.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorColor": { "type": "string", "maxLength": 32 },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "mediaType": { "type": "string", "enum": ["text", "image", "video"] },
+        "mediaUrl": { "type": "string", "maxLength": 260000 },
+        "bgStyle": { "type": "string", "maxLength": 64 },
+        "caption": { "type": "string", "maxLength": 500 },
+        "likesCount": { "type": "number" },
+        "commentsCount": { "type": "number" },
+        "resharesCount": { "type": "number" },
+        "savesCount": { "type": "number" },
+        "resharedFromAuthor": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "visibility", "mediaType", "caption", "likesCount", "commentsCount", "resharesCount", "savesCount", "createdAt", "updatedAt"]
+    },
+    "StoryComment": {
+      "title": "StoryComment",
+      "description": "Comment on a Chathub story post.",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storyId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "Topic-based community grouping announcement channel and discussion groups.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 360 },
+        "category": { "type": "string", "maxLength": 40 },
+        "coverUrl": { "type": "string", "maxLength": 500 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "isPublic": { "type": "boolean" },
+        "memberIds": { "type": "array", "description": "Bounded member UID list (max 100)" },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "category", "ownerId", "ownerName", "isPublic", "memberIds", "memberCount", "createdAt", "updatedAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "Voice and video call history log.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerName": { "type": "string", "maxLength": 80 },
+        "receiverId": { "type": "string", "maxLength": 128 },
+        "receiverName": { "type": "string", "maxLength": 80 },
+        "type": { "type": "string", "enum": ["voice", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "active", "ended", "missed", "declined"] },
+        "durationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "callerName", "receiverName", "type", "status", "durationSec", "createdAt", "updatedAt"]
+    },
+    "DeviceLink": {
+      "title": "DeviceLink",
+      "description": "Laptop QR code device-linking session paired from an authenticated phone.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pairingCode": { "type": "string", "minLength": 6, "maxLength": 8 },
+        "status": { "type": "string", "enum": ["pending", "linked", "revoked"] },
+        "deviceLabel": { "type": "string", "maxLength": 80 },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "linkedName": { "type": "string", "maxLength": 80 },
+        "linkedPhone": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "pairingCode", "status", "deviceLabel", "createdAt", "updatedAt"]
+    },
+    "BackupSnapshot": {
+      "title": "BackupSnapshot",
+      "description": "User cloud backup metadata record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "chatsCount": { "type": "number" },
+        "messagesCount": { "type": "number" },
+        "contactsCount": { "type": "number" },
+        "storiesCount": { "type": "number" },
+        "sizeLabel": { "type": "string", "maxLength": 40 },
+        "includeMedia": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "label", "chatsCount", "messagesCount", "contactsCount", "storiesCount", "sizeLabel", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app notification entry for updates, messages, calls, and broadcasts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 320 },
+        "category": { "type": "string", "enum": ["message", "call", "story", "community", "system", "admin"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "body", "category", "read", "createdAt"]
+    },
+    "Broadcast": {
+      "title": "Broadcast",
+      "description": "Official admin announcement broadcast visible to all signed-in Chathub users.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "priority": { "type": "string", "enum": ["normal", "important"] },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "authorId", "authorName", "priority", "isPublished", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted server-side admin registry document keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["uid"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account records strictly scoped to owner or admin."
+    },
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public discoverable profiles without PII."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin marker collection."
+    },
+    "/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "Saved personal contacts with SMS invite metadata."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Direct and group chats."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Real-time messages belonging to a chat."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Public status/story posts."
+    },
+    "/stories/{storyId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/StoryComment" },
+      "description": "Comments on a story."
+    },
+    "/communities/{communityId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "Chathub communities and member rosters."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "Voice and video call history records."
+    },
+    "/deviceLinks/{sessionId}": {
+      "schema": { "$ref": "#/entities/DeviceLink" },
+      "description": "Laptop QR code device-linking sessions."
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupSnapshot" },
+      "description": "Cloud backup snapshots for each user."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Personal notification feed items."
+    },
+    "/broadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/Broadcast" },
+      "description": "Admin-authored official announcements."
+    }
+  }
+}
