@@ -57,10 +57,11 @@ import {
   getMessageSize,
 } from '../lib/chatThemes';
 import { getCountryFromPhone } from '../lib/countries';
-import { blobToCompactDataUrl, compressImageToDataUrl } from '../lib/mediaStore';
+import { blobToCompactDataUrl } from '../lib/mediaStore';
 import { Chat, Contact, Message, UserAccount } from '../types';
 import { Avatar } from './Avatar';
-import { CameraModal } from './CameraModal';
+import { CameraCaptureMeta, CameraModal } from './CameraModal';
+import { PhotoEditorModal, PhotoEditResult } from './PhotoEditorModal';
 import { ThemePickerModal } from './ThemePickerModal';
 
 interface ChatsViewProps {
@@ -128,6 +129,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const [showChatInfo, setShowChatInfo] = useState(false);
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [lightboxMedia, setLightboxMedia] = useState<{ url: string; title: string } | null>(null);
+  const [pendingEditPhoto, setPendingEditPhoto] = useState<{ src: string; fileName: string } | null>(null);
 
   // Voice recording
   const [recording, setRecording] = useState(false);
@@ -266,20 +268,16 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     const isVid = file.type.startsWith('video/');
     try {
       if (isImg) {
-        const compressed = await compressImageToDataUrl(file, 720, 0.72);
-        await sendChatMessage({
-          chatId: activeChat.id,
-          senderId: account.uid,
-          senderName: account.displayName,
-          type: 'image',
-          text: viewOnceToggle ? 'View-once photo' : file.name,
-          mediaUrl: compressed,
-          fileName: file.name,
-          fileSize: formatBytes(file.size),
-          viewOnce: viewOnceToggle,
-        });
-        setViewOnceToggle(false);
-        onToast('Photo sent');
+        const reader = new FileReader();
+        reader.onload = () => {
+          const src = String(reader.result || '');
+          if (src) {
+            setPendingEditPhoto({ src, fileName: file.name });
+          }
+        };
+        reader.onerror = () => onToast('Could not open image for editing.');
+        reader.readAsDataURL(file);
+        return;
       } else if (isVid) {
         await sendChatMessage({
           chatId: activeChat.id,
@@ -308,24 +306,39 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     }
   };
 
-  const handleCameraCaptured = async (dataUrl: string, fileName: string) => {
+  const handleCameraCaptured = async (
+    dataUrl: string,
+    fileName: string,
+    meta?: CameraCaptureMeta,
+  ) => {
     if (!activeChat) return;
+    const isOnce = meta?.viewOnce ?? viewOnceToggle;
+    const label = meta?.caption?.trim() || (isOnce ? 'View-once photo' : 'Camera photo');
     try {
       await sendChatMessage({
         chatId: activeChat.id,
         senderId: account.uid,
         senderName: account.displayName,
         type: 'image',
-        text: viewOnceToggle ? 'View-once photo' : 'Camera photo',
+        text: label,
         mediaUrl: dataUrl,
         fileName,
-        viewOnce: viewOnceToggle,
+        viewOnce: isOnce,
       });
       setViewOnceToggle(false);
-      onToast('Camera photo sent');
+      onToast(meta?.isHd ? 'HD photo sent' : 'Photo sent');
     } catch {
       onToast('Could not send camera photo.');
     }
+  };
+
+  const handlePhotoEditorSave = async (result: PhotoEditResult) => {
+    setPendingEditPhoto(null);
+    await handleCameraCaptured(result.dataUrl, result.fileName, {
+      caption: result.caption,
+      viewOnce: result.viewOnce,
+      isHd: result.isHd,
+    });
   };
 
   const handleSendLocation = () => {
@@ -1260,9 +1273,28 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       {/* Camera Modal */}
       {showCamera && (
         <CameraModal
-          title="Send Photo via Chathub Camera"
-          onCapture={(dataUrl, name) => void handleCameraCaptured(dataUrl, name)}
+          title="Chathub Camera"
+          showCaption
+          showViewOnce
+          initialViewOnce={viewOnceToggle}
+          submitLabel="Send"
+          onCapture={(dataUrl, name, meta) => void handleCameraCaptured(dataUrl, name, meta)}
           onClose={() => setShowCamera(false)}
+        />
+      )}
+
+      {/* Photo Editor for Gallery Picks & Lightbox Re-edits */}
+      {pendingEditPhoto && (
+        <PhotoEditorModal
+          imageSrc={pendingEditPhoto.src}
+          fileName={pendingEditPhoto.fileName}
+          title="Edit & Send Photo"
+          showCaption
+          showViewOnce
+          initialViewOnce={viewOnceToggle}
+          submitLabel="Send"
+          onSave={(res) => void handlePhotoEditorSave(res)}
+          onCancel={() => setPendingEditPhoto(null)}
         />
       )}
 
@@ -1592,9 +1624,31 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
           <img
             src={lightboxMedia.url}
             alt={lightboxMedia.title}
-            className="max-h-[82vh] max-w-full rounded-2xl object-contain"
+            className="max-h-[76vh] max-w-full rounded-2xl object-contain"
           />
-          <p className="mt-3 text-sm text-white/80">{lightboxMedia.title}</p>
+          <p className="mt-3 text-sm text-white/80 text-center">{lightboxMedia.title}</p>
+          <div className="mt-3 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingEditPhoto({
+                  src: lightboxMedia.url,
+                  fileName: `chathub_edit_${Date.now()}.jpg`,
+                });
+                setLightboxMedia(null);
+              }}
+              className="px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-xs font-bold text-white"
+            >
+              Edit &amp; Resend
+            </button>
+            <button
+              type="button"
+              onClick={() => setLightboxMedia(null)}
+              className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-xs font-semibold text-white"
+            >
+              Close
+            </button>
+          </div>
         </div>
       )}
 

@@ -26,10 +26,10 @@ import {
   createStoryPost,
   deleteStoryPost,
 } from '../lib/firestoreService';
-import { compressImageToDataUrl } from '../lib/mediaStore';
 import { Story, StoryComment, UserAccount } from '../types';
 import { Avatar } from './Avatar';
 import { CameraModal } from './CameraModal';
+import { PhotoEditorModal } from './PhotoEditorModal';
 
 interface StoriesViewProps {
   account: UserAccount;
@@ -45,6 +45,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ account, stories, onTo
   const [mediaUrl, setMediaUrl] = useState<string>('');
   const [bgStyle, setBgStyle] = useState<string>('royal');
   const [posting, setPosting] = useState(false);
+  const [editPhotoSrc, setEditPhotoSrc] = useState<string | null>(null);
 
   const [likedIds, setLikedIds] = useState<string[]>(() => {
     try {
@@ -104,15 +105,21 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ account, stories, onTo
     return stories;
   }, [stories, filter, savedIds]);
 
-  const handlePickPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePickPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const compact = await compressImageToDataUrl(file, 720, 0.72);
-    if (compact) {
-      setMediaUrl(compact);
-    } else {
-      onToast('Could not process that image. Please choose a smaller photo.');
-    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = String(reader.result || '');
+      if (src) {
+        setEditPhotoSrc(src);
+      } else {
+        onToast('Could not process that image. Please choose a smaller photo.');
+      }
+    };
+    reader.onerror = () => onToast('Could not read that photo.');
+    reader.readAsDataURL(file);
   };
 
   const handlePublish = async (e: React.FormEvent) => {
@@ -447,6 +454,13 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ account, stories, onTo
                 <img src={mediaUrl} alt="Story preview" className="w-full h-56 object-cover" />
                 <button
                   type="button"
+                  onClick={() => setEditPhotoSrc(mediaUrl)}
+                  className="absolute bottom-2 left-2 px-3 py-1.5 rounded-full bg-black/75 text-white text-xs font-semibold hover:bg-black/90"
+                >
+                  Edit Photo
+                </button>
+                <button
+                  type="button"
                   onClick={() => setMediaUrl('')}
                   className="absolute top-2 right-2 h-8 w-8 rounded-full bg-black/70 text-white flex items-center justify-center"
                 >
@@ -586,8 +600,31 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ account, stories, onTo
       {showCamera && (
         <CameraModal
           title="Capture Story Photo"
-          onCapture={(url) => setMediaUrl(url)}
+          initialAspect="9:16"
+          showCaption
+          submitLabel="Use for Story"
+          onCapture={(url, _name, meta) => {
+            setMediaUrl(url);
+            if (meta?.caption) setCaption(meta.caption);
+          }}
           onClose={() => setShowCamera(false)}
+        />
+      )}
+
+      {editPhotoSrc && (
+        <PhotoEditorModal
+          imageSrc={editPhotoSrc}
+          title="Edit Story Photo"
+          initialAspect="9:16"
+          initialCaption={caption}
+          showCaption
+          submitLabel="Use for Story"
+          onSave={(res) => {
+            setMediaUrl(res.dataUrl);
+            if (res.caption !== undefined) setCaption(res.caption);
+            setEditPhotoSrc(null);
+          }}
+          onCancel={() => setEditPhotoSrc(null)}
         />
       )}
     </div>

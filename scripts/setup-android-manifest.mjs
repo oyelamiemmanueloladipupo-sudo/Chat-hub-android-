@@ -81,3 +81,46 @@ if (fs.existsSync(colorsPath)) {
   colorsXml = colorsXml.replace(/#FFFFFF/gi, '#2563EB');
   fs.writeFileSync(colorsPath, colorsXml, 'utf8');
 }
+
+// Configure release signing & versioning in android/app/build.gradle
+const appGradlePath = path.resolve('android/app/build.gradle');
+if (fs.existsSync(appGradlePath)) {
+  let gradle = fs.readFileSync(appGradlePath, 'utf8');
+
+  // Dynamic versionCode / versionName when passed from CI
+  const verCode = process.env.CHATHUB_VERSION_CODE;
+  const verName = process.env.CHATHUB_VERSION_NAME;
+  if (verCode && /^\d+$/.test(verCode)) {
+    gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${verCode}`);
+  }
+  if (verName && /^[0-9A-Za-z._-]+$/.test(verName)) {
+    gradle = gradle.replace(/versionName\s+["'][^"']+["']/, `versionName "${verName}"`);
+  }
+
+  // Inject signingConfigs.release idempotently (reads strictly from env vars — no hardcoded secrets)
+  if (!gradle.includes('CHATHUB_KEYSTORE_PATH')) {
+    const signingBlock = `    signingConfigs {
+        release {
+            def ksPath = System.getenv("CHATHUB_KEYSTORE_PATH")
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv("CHATHUB_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("CHATHUB_KEY_ALIAS")
+                keyPassword System.getenv("CHATHUB_KEY_PASSWORD")
+                v1SigningEnabled true
+                v2SigningEnabled true
+            }
+        }
+    }
+`;
+    gradle = gradle.replace(/(\n\s*buildTypes\s*\{)/, `\n${signingBlock}$1`);
+    gradle = gradle.replace(
+      /(buildTypes\s*\{[\s\S]*?release\s*\{)/,
+      `$1\n            if (System.getenv("CHATHUB_KEYSTORE_PATH")) {\n                signingConfig signingConfigs.release\n            }`,
+    );
+  }
+
+  fs.writeFileSync(appGradlePath, gradle, 'utf8');
+  console.log('Configured release signing and versioning in android/app/build.gradle.');
+}
+

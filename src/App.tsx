@@ -47,7 +47,12 @@ import { AdminView } from './components/AdminView';
 import { AppLockScreen } from './components/AppLockScreen';
 import { Avatar } from './components/Avatar';
 import { BrandMark } from './components/BrandMark';
-import { isBiometricAutoLockEnabled, isBiometricEnabled } from './lib/biometricAuth';
+import {
+  getLockTimeoutMs,
+  isBiometricAutoLockEnabled,
+  isBiometricEnabled,
+} from './lib/biometricAuth';
+import { isFaceUnlockEnabled } from './lib/faceUnlock';
 import {
   ChatAppearancePrefs,
   loadAppearancePrefs,
@@ -83,6 +88,8 @@ function ChathubShell() {
   const [toast, setToast] = useState<string | null>(null);
   const [dismissBroadcastId, setDismissBroadcastId] = useState<string | null>(null);
   const [isAppLocked, setIsAppLocked] = useState(false);
+  const hiddenAtRef = React.useRef<number | null>(null);
+  const hasCheckedLaunchLockRef = React.useRef(false);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -138,6 +145,16 @@ function ChathubShell() {
         const cachedAcct = loadCachedUserAccount(user.uid);
         if (cachedAcct) {
           setAccount(cachedAcct);
+          if (
+            !hasCheckedLaunchLockRef.current &&
+            isBiometricAutoLockEnabled(user.uid) &&
+            (isBiometricEnabled(user.uid) ||
+              isFaceUnlockEnabled(user.uid) ||
+              Boolean(cachedAcct.chatLockPin))
+          ) {
+            setIsAppLocked(true);
+          }
+          hasCheckedLaunchLockRef.current = true;
           setAuthReady(true);
         } else {
           setLoadingAccount(true);
@@ -156,9 +173,16 @@ function ChathubShell() {
           });
           setAccount(acct);
           saveCachedUserAccount(acct);
-          if (!cachedAcct && (isBiometricEnabled(user.uid) || Boolean(acct.chatLockPin))) {
+          if (
+            !hasCheckedLaunchLockRef.current &&
+            isBiometricAutoLockEnabled(user.uid) &&
+            (isBiometricEnabled(user.uid) ||
+              isFaceUnlockEnabled(user.uid) ||
+              Boolean(acct.chatLockPin))
+          ) {
             setIsAppLocked(true);
           }
+          hasCheckedLaunchLockRef.current = true;
           if (savedAvatar) localStorage.removeItem('chathub_avatar');
           await seedStarterWorkspace(user.uid, acct.displayName);
           if (initialLinkSessionId) {
@@ -186,15 +210,25 @@ function ChathubShell() {
     return unsub;
   }, [initialLinkSessionId]);
 
-  // Auto-lock when returning from background if Fingerprint Lock + Auto-lock enabled
+  // Auto-lock when returning from background (with timeout & brief-picker grace window)
   useEffect(() => {
     if (!account) return;
     const handleVisibility = () => {
+      const hasAnyLock =
+        isBiometricEnabled(account.uid) ||
+        isFaceUnlockEnabled(account.uid) ||
+        Boolean(account.chatLockPin);
+      if (!hasAnyLock || !isBiometricAutoLockEnabled(account.uid)) {
+        hiddenAtRef.current = null;
+        return;
+      }
       if (document.visibilityState === 'hidden') {
-        const shouldLock =
-          (isBiometricEnabled(account.uid) && isBiometricAutoLockEnabled(account.uid)) ||
-          Boolean(account.chatLockPin);
-        if (shouldLock) {
+        hiddenAtRef.current = Date.now();
+      } else if (document.visibilityState === 'visible' && hiddenAtRef.current !== null) {
+        const awayMs = Date.now() - hiddenAtRef.current;
+        hiddenAtRef.current = null;
+        const threshold = Math.max(1500, getLockTimeoutMs(account.uid));
+        if (awayMs >= threshold) {
           setIsAppLocked(true);
         }
       }

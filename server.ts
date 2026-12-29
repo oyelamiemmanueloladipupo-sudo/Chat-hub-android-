@@ -714,12 +714,47 @@ Guidelines:
   });
 
   if (!isProd) {
+    process.env.DISABLE_HMR = 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
+        watch: null,
       },
       appType: 'spa',
+    });
+    // HMR is disabled in this environment; serve Vite's 5 client exports without opening a WebSocket.
+    app.get('/@vite/client', (_req: Request, res: Response) => {
+      res
+        .type('application/javascript')
+        .set('Cache-Control', 'no-store')
+        .send(
+          [
+            'export function createHotContext() {',
+            '  return { data: {}, accept() {}, acceptExports() {}, dispose() {}, prune() {}, invalidate() {}, on() {}, off() {}, send() {} };',
+            '}',
+            'export function updateStyle(id, content) {',
+            '  let el = document.querySelector(`style[data-vite-dev-id="${id}"]`);',
+            '  if (!el) {',
+            '    el = document.createElement("style");',
+            '    el.setAttribute("data-vite-dev-id", id);',
+            '    el.setAttribute("type", "text/css");',
+            '    document.head.appendChild(el);',
+            '  }',
+            '  el.textContent = content;',
+            '}',
+            'export function removeStyle(id) {',
+            '  const el = document.querySelector(`style[data-vite-dev-id="${id}"]`);',
+            '  if (el) el.remove();',
+            '}',
+            'export function injectQuery(url, queryToInject) {',
+            '  if (!url || !queryToInject) return url;',
+            '  return url.includes("?") ? `${url}&${queryToInject}` : `${url}?${queryToInject}`;',
+            '}',
+            'export class ErrorOverlay {}',
+          ].join('\n'),
+        );
     });
     app.use(vite.middlewares);
   } else {

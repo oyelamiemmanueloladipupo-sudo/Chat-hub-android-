@@ -720,6 +720,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
       {showCamera && (
         <CameraModal
           title="Take Profile Picture"
+          initialAspect="1:1"
           onCapture={(url) => setAvatarUrl(url)}
           onClose={() => setShowCamera(false)}
         />

@@ -1,14 +1,23 @@
-name: Build Chathub Android APK
+name: Build Chathub Release Signed APK
 
 on:
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'App version name (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+      version_code:
+        description: 'Numeric version code (defaults to workflow run number)'
+        required: false
+        default: ''
   push:
     branches:
       - main
       - master
 
 jobs:
-  build-apk:
+  build-release-apk:
     runs-on: ubuntu-latest
 
     steps:
@@ -38,7 +47,10 @@ jobs:
       - name: Install Capacitor Android packages
         run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
 
-      - name: Generate Android project and apply Chathub permissions/icons
+      - name: Generate Android project and apply Chathub permissions, icons, and signing config
+        env:
+          CHATHUB_VERSION_CODE: ${{ github.event.inputs.version_code || github.run_number }}
+          CHATHUB_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -46,18 +58,82 @@ jobs:
           npx cap sync android
           node scripts/setup-android-manifest.mjs
 
-      - name: Build Debug APK
+      - name: Prepare release signing keystore
+        id: keystore
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KS_PATH="${{ runner.temp }}/chathub-release.keystore"
+          if [ -n "$SECRET_KEYSTORE_B64" ] && [ -n "$SECRET_STORE_PASS" ] && [ -n "$SECRET_KEY_ALIAS" ] && [ -n "$SECRET_KEY_PASS" ]; then
+            echo "Using permanent release keystore from GitHub Secrets."
+            printf '%s' "$SECRET_KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            echo "ks_path=$KS_PATH" >> "$GITHUB_OUTPUT"
+            echo "store_pass=$SECRET_STORE_PASS" >> "$GITHUB_OUTPUT"
+            echo "key_alias=$SECRET_KEY_ALIAS" >> "$GITHUB_OUTPUT"
+            echo "key_pass=$SECRET_KEY_PASS" >> "$GITHUB_OUTPUT"
+            echo "mode=permanent" >> "$GITHUB_OUTPUT"
+          else
+            echo "No keystore secrets found — generating a fresh 2048-bit RSA release keystore for this build."
+            RAND_PASS="$(openssl rand -base64 24 | tr -d '=+/\n' | cut -c1-24)"
+            echo "::add-mask::$RAND_PASS"
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -alias chathub-release \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$RAND_PASS" \
+              -keypass "$RAND_PASS" \
+              -dname "CN=Chathub, OU=Mobile, O=Emmanuel tech, L=Lagos, C=NG"
+            echo "ks_path=$KS_PATH" >> "$GITHUB_OUTPUT"
+            echo "store_pass=$RAND_PASS" >> "$GITHUB_OUTPUT"
+            echo "key_alias=chathub-release" >> "$GITHUB_OUTPUT"
+            echo "key_pass=$RAND_PASS" >> "$GITHUB_OUTPUT"
+            echo "mode=generated" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Release Signed APK
         working-directory: android
+        env:
+          CHATHUB_KEYSTORE_PATH: ${{ steps.keystore.outputs.ks_path }}
+          CHATHUB_KEYSTORE_PASSWORD: ${{ steps.keystore.outputs.store_pass }}
+          CHATHUB_KEY_ALIAS: ${{ steps.keystore.outputs.key_alias }}
+          CHATHUB_KEY_PASSWORD: ${{ steps.keystore.outputs.key_pass }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Chathub-Android.apk
+      - name: Verify APK signature and copy artifact
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk Chathub-Release-Signed.apk
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs Chathub-Release-Signed.apk
+          else
+            jarsigner -verify -verbose -certs Chathub-Release-Signed.apk | tail -n 20
+          fi
 
-      - name: Upload Chathub APK artifact
+      - name: Remove temporary keystore from runner
+        if: always()
+        run: rm -f "${{ runner.temp }}/chathub-release.keystore"
+
+      - name: Write build summary
+        run: |
+          echo "### Chathub Release Signed APK Built" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **File:** \`Chathub-Release-Signed.apk\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Version:** \`${{ github.event.inputs.version_name || '1.0.0' }}\` (build \`${{ github.event.inputs.version_code || github.run_number }}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Signing mode:** \`${{ steps.keystore.outputs.mode }}\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.keystore.outputs.mode }}" = "generated" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> Tip: This APK is signed and installs cleanly on Android phones. To update installed apps seamlessly later or publish to Google Play, add permanent keystore secrets as shown in \`ANDROID_APK_GUIDE.md\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Release Signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Chathub-Android-APK
-          path: Chathub-Android.apk
+          name: Chathub-Release-Signed-APK
+          path: Chathub-Release-Signed.apk
           retention-days: 30

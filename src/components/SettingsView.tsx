@@ -13,19 +13,24 @@ import {
   Mail,
   Moon,
   Palette,
+  ScanFace,
   ShieldCheck,
   Sun,
   Trash2,
 } from 'lucide-react';
 import {
+  BiometricEnvironment,
   disableBiometric,
+  getBiometricEnvironment,
+  getLockTimeoutMs,
   isBiometricAutoLockEnabled,
   isBiometricEnabled,
-  isPlatformBiometricSupported,
   registerBiometricCredential,
   setBiometricAutoLock,
+  setLockTimeoutMs,
   verifyBiometricCredential,
 } from '../lib/biometricAuth';
+import { disableFaceUnlock, isFaceUnlockEnabled } from '../lib/faceUnlock';
 import { ChatAppearancePrefs } from '../lib/chatThemes';
 import {
   Country,
@@ -53,6 +58,7 @@ import {
 import { Avatar } from './Avatar';
 import { CameraModal } from './CameraModal';
 import { CountryPhoneInput } from './CountryPhoneInput';
+import { FaceUnlockModal } from './FaceUnlockModal';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemePickerContent } from './ThemePickerModal';
 
@@ -111,16 +117,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
   );
 
-  // Fingerprint / Biometric security state
-  const [bioSupported, setBioSupported] = useState<boolean | null>(null);
+  // Fingerprint & Face Unlock security state
+  const [bioEnv, setBioEnv] = useState<BiometricEnvironment | null>(null);
   const [bioEnabled, setBioEnabled] = useState<boolean>(() => isBiometricEnabled(account.uid));
+  const [faceEnabled, setFaceEnabled] = useState<boolean>(() => isFaceUnlockEnabled(account.uid));
+  const [faceModalMode, setFaceModalMode] = useState<'enroll' | 'verify' | null>(null);
   const [bioAutoLock, setBioAutoLock] = useState<boolean>(() =>
     isBiometricAutoLockEnabled(account.uid),
+  );
+  const [lockTimeoutMs, setLockTimeoutState] = useState<number>(() =>
+    getLockTimeoutMs(account.uid),
   );
   const [bioBusy, setBioBusy] = useState(false);
 
   useEffect(() => {
-    void isPlatformBiometricSupported().then(setBioSupported);
+    void getBiometricEnvironment().then(setBioEnv);
   }, []);
 
   const handleToggleBiometric = async () => {
@@ -642,6 +653,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
+          {/* Face Unlock Security */}
+          <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <ScanFace className="h-5 w-5 text-blue-600" />
+                <div>
+                  <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                    Face Unlock Security
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {faceEnabled
+                      ? 'Active on this device — works offline & privately'
+                      : 'Scan your face with the front camera to unlock Chathub (no photos uploaded)'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {faceEnabled && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setFaceModalMode('verify')}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      Verify Face
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFaceModalMode('enroll')}
+                      className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-3 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
+                    >
+                      Re-scan
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (faceEnabled) {
+                      disableFaceUnlock(account.uid);
+                      setFaceEnabled(false);
+                      onToast('Face Unlock disabled');
+                    } else {
+                      setFaceModalMode('enroll');
+                    }
+                  }}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                    faceEnabled
+                      ? 'border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40'
+                      : 'bg-blue-600 text-white hover:bg-blue-700'
+                  }`}
+                >
+                  {faceEnabled ? 'Disable Face' : 'Set Up Face Unlock'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Fingerprint Security Authenticator */}
           <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -650,34 +720,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
                     Fingerprint Security Authenticator
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 max-w-md">
                     {bioEnabled
                       ? 'Active on this device'
-                      : bioSupported === false
-                        ? 'Biometric sensor unavailable in this browser'
-                        : 'Unlock Chathub with Fingerprint, Touch ID, or Face Unlock'}
+                      : bioEnv?.reason
+                        ? bioEnv.reason
+                        : 'Unlock Chathub with your device Fingerprint, Touch ID, or Passkey'}
                   </p>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {bioEnabled && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={bioBusy}
-                      onClick={() => void handleTestBiometric()}
-                      className="rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      Verify Now
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onLockNow}
-                      className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-3 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
-                    >
-                      Lock Now
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    disabled={bioBusy}
+                    onClick={() => void handleTestBiometric()}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    Verify Now
+                  </button>
                 )}
                 <button
                   type="button"
@@ -698,19 +759,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            {bioEnabled && (
-              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer pl-7">
-                <input
-                  type="checkbox"
-                  checked={bioAutoLock}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setBioAutoLock(next);
-                    setBiometricAutoLock(account.uid, next);
-                  }}
-                />
-                Automatically lock Chathub when switching back to the app
-              </label>
+            {(bioEnabled || faceEnabled || Boolean(account.chatLockPin)) && (
+              <div className="pt-2 space-y-2.5 pl-0 sm:pl-7">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={bioAutoLock}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setBioAutoLock(next);
+                        setBiometricAutoLock(account.uid, next);
+                      }}
+                    />
+                    Automatically lock Chathub when returning from background
+                  </label>
+                  <button
+                    type="button"
+                    onClick={onLockNow}
+                    className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-3.5 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
+                  >
+                    Lock Chathub Now
+                  </button>
+                </div>
+
+                {bioAutoLock && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-slate-500">Auto-lock delay:</span>
+                    {[
+                      { label: 'Immediately', ms: 0 },
+                      { label: 'After 1 min', ms: 60_000 },
+                      { label: 'After 5 min', ms: 300_000 },
+                    ].map((opt) => (
+                      <button
+                        key={opt.ms}
+                        type="button"
+                        onClick={() => {
+                          setLockTimeoutState(opt.ms);
+                          setLockTimeoutMs(account.uid, opt.ms);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                          lockTimeoutMs === opt.ms
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -760,8 +859,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {showCamera && (
         <CameraModal
           title="Take Profile Picture"
+          initialAspect="1:1"
           onCapture={(url) => void applyNewAvatar(url)}
           onClose={() => setShowCamera(false)}
+        />
+      )}
+
+      {faceModalMode && (
+        <FaceUnlockModal
+          uid={account.uid}
+          mode={faceModalMode}
+          onSuccess={() => {
+            const wasEnroll = faceModalMode === 'enroll';
+            setFaceModalMode(null);
+            if (wasEnroll) {
+              setFaceEnabled(true);
+              onToast('Face Unlock security enabled');
+            } else {
+              onToast('Face verified successfully');
+            }
+          }}
+          onClose={() => setFaceModalMode(null)}
         />
       )}
     </div>
