@@ -12,6 +12,7 @@ import {
   ArrowRight,
   Camera,
   CheckCircle2,
+  Copy,
   Image as ImageIcon,
   Laptop,
   Mail,
@@ -38,7 +39,7 @@ import { Avatar } from './Avatar';
 import { BrandMark } from './BrandMark';
 import { CameraModal } from './CameraModal';
 import { CountryPhoneInput } from './CountryPhoneInput';
-import { PWAInstallButton } from './PWAInstallButton';
+import { LaptopGuideModal } from './LaptopGuideModal';
 
 interface WelcomeAuthViewProps {
   onCompleteAuth: (params: {
@@ -74,6 +75,8 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
   const [displayName, setDisplayName] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [showCamera, setShowCamera] = useState(false);
+  const [showLaptopGuide, setShowLaptopGuide] = useState(false);
+  const [copiedSession, setCopiedSession] = useState(false);
   const galleryRef = useRef<HTMLInputElement | null>(null);
 
   // SMS OTP verification state
@@ -315,7 +318,14 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
 
         <header className="relative z-10 flex items-center justify-between px-6 sm:px-10 pt-6">
           <BrandMark size="sm" showWordmark />
-          <PWAInstallButton compact />
+          <button
+            type="button"
+            onClick={() => setShowLaptopGuide(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600/10 hover:bg-blue-600/15 text-blue-700 px-3.5 py-2 text-xs font-semibold transition-colors min-h-[38px]"
+          >
+            <Laptop className="h-3.5 w-3.5" />
+            Laptop Guide
+          </button>
         </header>
 
         <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-10 text-center">
@@ -367,6 +377,14 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
             developed by Emmanuel tech
           </p>
         </footer>
+
+        {showLaptopGuide && (
+          <LaptopGuideModal
+            onClose={() => setShowLaptopGuide(false)}
+            onStartLink={() => setStage('laptop_qr')}
+            actionLabel="Open Laptop QR Code"
+          />
+        )}
       </div>
     );
   }
@@ -386,7 +404,14 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
           <BrandMark size="sm" showWordmark />
         </button>
         <div className="flex items-center gap-2">
-          <PWAInstallButton compact />
+          <button
+            type="button"
+            onClick={() => setShowLaptopGuide(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors min-h-[38px]"
+          >
+            <Laptop className="h-3.5 w-3.5 text-blue-600" />
+            Laptop Guide
+          </button>
         </div>
       </header>
 
@@ -464,11 +489,37 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               </div>
 
               {qrSession && (
-                <div className="mt-5">
-                  <p className="text-xs text-blue-100">Pairing code</p>
-                  <p className="mt-1 font-mono text-2xl font-bold tracking-[0.22em] tabular-nums">
-                    {qrSession.pairingCode}
-                  </p>
+                <div className="mt-5 space-y-2.5 w-full max-w-[260px]">
+                  <div>
+                    <p className="text-xs text-blue-100">Pairing code</p>
+                    <p className="mt-0.5 font-mono text-2xl font-bold tracking-[0.22em] tabular-nums">
+                      {qrSession.pairingCode}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white/15 px-3 py-2 flex items-center justify-between gap-2 text-left">
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-blue-100/90">Session ID</p>
+                      <p className="text-[11px] font-mono text-white truncate">
+                        {qrSession.sessionId}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(qrSession.sessionId);
+                        setCopiedSession(true);
+                        setTimeout(() => setCopiedSession(false), 1800);
+                      }}
+                      aria-label="Copy session ID"
+                      className="h-7 w-7 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center shrink-0"
+                    >
+                      {copiedSession ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-white" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-white" />
+                      )}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -723,6 +774,14 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
           initialAspect="1:1"
           onCapture={(url) => setAvatarUrl(url)}
           onClose={() => setShowCamera(false)}
+        />
+      )}
+
+      {showLaptopGuide && (
+        <LaptopGuideModal
+          onClose={() => setShowLaptopGuide(false)}
+          onStartLink={() => setStage('laptop_qr')}
+          actionLabel="Open Laptop QR Code"
         />
       )}
     </div>

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
-import { Camera, CheckCircle2, Laptop, X } from 'lucide-react';
+import { Camera, CheckCircle2, HelpCircle, Laptop, X } from 'lucide-react';
 import { db } from '../firebase';
 import { approveDeviceLink } from '../lib/firestoreService';
 
@@ -25,6 +25,7 @@ export const LinkDeviceModal: React.FC<LinkDeviceModalProps> = ({
   const [pairingCode, setPairingCode] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
   const [status, setStatus] = useState<'idle' | 'loading' | 'linked'>('idle');
+  const [showGuide, setShowGuide] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -211,6 +212,24 @@ export const LinkDeviceModal: React.FC<LinkDeviceModalProps> = ({
             >
               {status === 'loading' ? 'Linking...' : 'Approve Laptop Link'}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setShowGuide((v) => !v)}
+              className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline pt-1"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              {showGuide ? 'Hide laptop guide' : 'Need help? How to connect a laptop'}
+            </button>
+
+            {showGuide && (
+              <ol className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 space-y-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                <li>1. On your laptop browser, open Chathub and click <strong>Link laptop with QR</strong>.</li>
+                <li>2. Copy the <strong>Session ID</strong> and <strong>6-character Pairing Code</strong> shown under the QR code.</li>
+                <li>3. Paste them into the fields above and tap <strong>Approve Laptop Link</strong>.</li>
+                <li>4. Your laptop signs in automatically with all chats synced.</li>
+              </ol>
+            )}
           </form>
         )}
       </div>

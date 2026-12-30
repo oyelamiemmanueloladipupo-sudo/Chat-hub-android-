@@ -59,7 +59,7 @@ import { Avatar } from './Avatar';
 import { CameraModal } from './CameraModal';
 import { CountryPhoneInput } from './CountryPhoneInput';
 import { FaceUnlockModal } from './FaceUnlockModal';
-import { PWAInstallButton } from './PWAInstallButton';
+import { LaptopGuideModal } from './LaptopGuideModal';
 import { ThemePickerContent } from './ThemePickerModal';
 
 interface SettingsViewProps {
@@ -112,6 +112,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [pinDraft, setPinDraft] = useState(account.chatLockPin || '');
   const [saving, setSaving] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
+  const [showLaptopGuide, setShowLaptopGuide] = useState(false);
 
   const [browserNotifStatus, setBrowserNotifStatus] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
@@ -315,7 +316,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <PWAInstallButton compact />
             <button
               type="button"
               onClick={onSignOut}
@@ -483,13 +483,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Scan the QR code displayed on Chathub for Laptop to connect your phone account securely.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onOpenLinkModal}
-              className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-            >
-              Link a Laptop Device
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={onOpenLinkModal}
+                className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+              >
+                Link a Laptop Device
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLaptopGuide(true)}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                How to Connect a Laptop (Guide)
+              </button>
+            </div>
           </div>
 
           <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 flex flex-col justify-between gap-4">
@@ -880,6 +889,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             }
           }}
           onClose={() => setFaceModalMode(null)}
+        />
+      )}
+
+      {showLaptopGuide && (
+        <LaptopGuideModal
+          onClose={() => setShowLaptopGuide(false)}
+          onStartLink={onOpenLinkModal}
+          actionLabel="Link a Laptop Now"
         />
       )}
     </div>
