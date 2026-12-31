@@ -1,0 +1,38 @@
+
+name: Inspect Chat Hub AI Files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Find AI API connections
+        shell: bash
+        run: |
+          echo "===== AI API REFERENCES ====="
+          grep -RniE \
+            --include="*.ts" \
+            --include="*.tsx" \
+            --include="*.js" \
+            --include="*.jsx" \
+            --exclude-dir=node_modules \
+            --exclude-dir=dist \
+            "/api/ai/chat|/api/ai/search|/api/ai/svg|/api/ai/motion" \
+            . || true
+
+          echo "===== PROJECT CONFIGURATION FILES ====="
+          find . -type f \
+            \( -name "vite.config.*" \
+            -o -name "capacitor.config.*" \
+            -o -name "package.json" \) \
+            -not -path "*/node_modules/*" \
+            -print
