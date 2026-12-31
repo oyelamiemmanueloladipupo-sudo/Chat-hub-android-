@@ -27,7 +27,7 @@ jobs:
   build-release-apk:
     name: Build Chat Hub Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -49,21 +49,20 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Install Android SDK 36
+      - name: Install Android SDK packages
         run: |
-          set -euo pipefail
-
           yes | sdkmanager --licenses || true
 
           sdkmanager \
             "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0"
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Install web dependencies
         run: |
           npm install --legacy-peer-deps
           npm ls typescript
+          npm ls @aparajita/capacitor-biometric-auth
 
       - name: Verify TypeScript version
         run: |
@@ -105,144 +104,27 @@ jobs:
         run: |
           set -euo pipefail
 
+          echo "Checking native biometric plugin..."
+
+          npm ls @aparajita/capacitor-biometric-auth
+
           if [ ! -d android ]; then
+            echo "Creating Android project..."
             npx cap add android
           fi
 
+          echo "Synchronizing Capacitor plugins..."
+
           npx cap sync android
+
+          if [ ! -f scripts/setup-android-manifest.mjs ]; then
+            echo "ERROR: Android setup script not found."
+            exit 1
+          fi
 
           node scripts/setup-android-manifest.mjs
 
-      - name: Fix Android Gradle and SDK compatibility
-        run: |
-          set -euo pipefail
-
-          echo "Updating Android Gradle Plugin to 8.9.1..."
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          android = Path("android")
-
-          if not android.exists():
-              raise SystemExit("ERROR: Android project not found.")
-
-          # Update Android Gradle Plugin version.
-          gradle_files = list(android.rglob("*.gradle")) + \
-                         list(android.rglob("*.gradle.kts"))
-
-          plugin_updated = False
-
-          for file in gradle_files:
-              content = file.read_text(encoding="utf-8")
-              original = content
-
-              content = re.sub(
-                  r'(com\.android\.tools\.build:gradle:)[0-9.]+',
-                  r'\g<1>8.9.1',
-                  content
-              )
-
-              content = re.sub(
-                  r'(id\s*\(?\s*["\']com\.android\.application["\']'
-                  r'\s*\)?\s*version\s*["\'])[0-9.]+(["\'])',
-                  r'\g<1>8.9.1\g<2>',
-                  content
-              )
-
-              content = re.sub(
-                  r'(id\s*\(?\s*["\']com\.android\.library["\']'
-                  r'\s*\)?\s*version\s*["\'])[0-9.]+(["\'])',
-                  r'\g<1>8.9.1\g<2>',
-                  content
-              )
-
-              if content != original:
-                  file.write_text(content, encoding="utf-8")
-                  plugin_updated = True
-                  print(f"Updated plugin configuration: {file}")
-
-          if not plugin_updated:
-              print(
-                  "No explicit AGP version found. "
-                  "Checking generated Gradle configuration."
-              )
-
-          # Update Android compile SDK to 36.
-          for file in gradle_files:
-              content = file.read_text(encoding="utf-8")
-              original = content
-
-              content = re.sub(
-                  r'(\bcompileSdkVersion\s+)(?:35|34)\b',
-                  r'\g<1>36',
-                  content
-              )
-
-              content = re.sub(
-                  r'(\bcompileSdk\s+)(?:35|34)\b',
-                  r'\g<1>36',
-                  content
-              )
-
-              if content != original:
-                  file.write_text(content, encoding="utf-8")
-                  print(f"Updated compile SDK: {file}")
-
-          # Capacitor commonly stores SDK versions here.
-          variables = android / "variables.gradle"
-
-          if variables.exists():
-              content = variables.read_text(encoding="utf-8")
-
-              content = re.sub(
-                  r'(compileSdkVersion\s*=\s*)(?:35|34)\b',
-                  r'\g<1>36',
-                  content
-              )
-
-              variables.write_text(content, encoding="utf-8")
-              print("Updated android/variables.gradle")
-
-          # Ensure the generated project uses the compatible wrapper.
-          wrapper = (
-              android / "gradle" / "wrapper" /
-              "gradle-wrapper.properties"
-          )
-
-          if wrapper.exists():
-              content = wrapper.read_text(encoding="utf-8")
-
-              content = re.sub(
-                  r'gradle-[0-9.]+-(?:all|bin)\.zip',
-                  'gradle-8.11.1-all.zip',
-                  content
-              )
-
-              wrapper.write_text(content, encoding="utf-8")
-              print("Configured Gradle 8.11.1")
-
-          # Verify SDK configuration.
-          app_gradle = android / "app" / "build.gradle"
-
-          if app_gradle.exists():
-              content = app_gradle.read_text(encoding="utf-8")
-              if not re.search(r'\bcompileSdk(?:Version)?\s+36\b',
-                               content):
-                  print(
-                      "SDK version may be inherited from "
-                      "variables.gradle."
-                  )
-
-          print("Android compatibility update completed.")
-          PY
-
-          echo "Checking Gradle wrapper..."
-          cd android
-          chmod +x gradlew
-          ./gradlew --version
-          cd ..
+          echo "Android project configuration completed."
 
       - name: Prepare signing key and build signed APK
         id: signing
@@ -301,7 +183,8 @@ jobs:
               -keypass "$KEY_PASS" \
               -dname "CN=Chat Hub, OU=Mobile, O=Emmanuel Tech, L=Lagos, C=NG"
 
-            cp "$KS_PATH" signing-artifact/chathub-release.keystore
+            cp "$KS_PATH" \
+              signing-artifact/chathub-release.keystore
 
             base64 -w 0 "$KS_PATH" \
               > signing-artifact/keystore-base64.txt
@@ -314,15 +197,17 @@ jobs:
           Keystore password: $STORE_PASS
           Key password: $KEY_PASS
 
+          IMPORTANT:
           Keep these details private.
           Never lose this keystore.
-          Use this same key for all future updates.
+          Use this same key for all future Chat Hub updates.
           EOF
 
             INITIAL_KEY_CREATED=true
 
           else
             echo "ERROR: Only some signing secrets are configured."
+            echo "Configure all four signing secrets or none."
             exit 1
           fi
 
@@ -330,6 +215,8 @@ jobs:
             >> "$GITHUB_OUTPUT"
 
           cd android
+
+          chmod +x gradlew
 
           export CHATHUB_KEYSTORE_PATH="$KS_PATH"
           export CHATHUB_KEYSTORE_PASSWORD="$STORE_PASS"
@@ -344,11 +231,15 @@ jobs:
 
           if [ ! -f "$APK_PATH" ]; then
             echo "ERROR: Expected release APK not found."
-            find android/app/build/outputs -type f -name "*.apk"
+
+            find android/app/build/outputs \
+              -type f -name "*.apk"
+
             exit 1
           fi
 
-          cp "$APK_PATH" release/Chathub-Release-Signed.apk
+          cp "$APK_PATH" \
+            release/Chathub-Release-Signed.apk
 
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" \
             -name apksigner | sort -V | tail -n 1)"
@@ -376,10 +267,19 @@ jobs:
           echo "sha1_fingerprint=$SHA1_COLON" >> "$GITHUB_OUTPUT"
           echo "sha256_fingerprint=$SHA256_COLON" >> "$GITHUB_OUTPUT"
 
-          echo "Chat Hub APK signed and verified successfully."
+          if [ -f signing-artifact/KEEP-THIS-SIGNING-INFO.txt ]; then
+            cat >> signing-artifact/KEEP-THIS-SIGNING-INFO.txt <<EOF
 
+          FIREBASE ANDROID GOOGLE SIGN-IN FINGERPRINTS
+          Package name: com.emmanueltech.chathub
+          SHA-1:   $SHA1_COLON
+          SHA-256: $SHA256_COLON
+          EOF
+          fi
+
+          echo "Chat Hub APK signed and verified successfully."
           echo "Package: com.emmanueltech.chathub"
-          echo "SHA-1: $SHA1_COLON"
+          echo "SHA-1:   $SHA1_COLON"
           echo "SHA-256: $SHA256_COLON"
 
           rm -f "$KS_PATH"
@@ -398,9 +298,12 @@ jobs:
           echo "### Chat Hub Release APK" >> "$GITHUB_STEP_SUMMARY"
           echo "- APK: Chathub-Release-Signed.apk" >> "$GITHUB_STEP_SUMMARY"
           echo "- Signing verification: completed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Package: com.emmanueltech.chathub" >> "$GITHUB_STEP_SUMMARY"
-          echo "- SHA-1: ${{ steps.signing.outputs.sha1_fingerprint }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- SHA-256: ${{ steps.signing.outputs.sha256_fingerprint }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Signing mode: ${{ steps.signing.outputs.initial_key_created == 'true' && 'New permanent key generated' || 'Existing permanent key' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Firebase Google Sign-In Fingerprints" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Package name:** \`com.emmanueltech.chathub\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **SHA-1:** \`${{ steps.signing.outputs.sha1_fingerprint }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **SHA-256:** \`${{ steps.signing.outputs.sha256_fingerprint }}\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
