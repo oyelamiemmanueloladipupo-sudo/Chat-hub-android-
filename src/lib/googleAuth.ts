@@ -1,3 +1,4 @@
+
 import { Capacitor } from '@capacitor/core';
 import { SocialLogin } from '@capgo/capacitor-social-login';
 import {
@@ -6,6 +7,7 @@ import {
   signInWithCredential,
   signInWithPopup,
 } from 'firebase/auth';
+
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, googleProvider } from '../firebase';
 
@@ -22,9 +24,13 @@ function isNativeMobileApp(): boolean {
 async function ensureNativeGoogleReady(): Promise<void> {
   if (!nativeInitPromise) {
     const webClientId = firebaseConfig.oAuthClientId;
+
     if (!webClientId) {
-      throw new Error('Missing Google Web OAuth Client ID in firebase-applet-config.json.');
+      throw new Error(
+        'Missing Google Web OAuth Client ID in firebase-applet-config.json.'
+      );
     }
+
     nativeInitPromise = SocialLogin.initialize({
       google: {
         webClientId,
@@ -35,19 +41,29 @@ async function ensureNativeGoogleReady(): Promise<void> {
       throw err;
     });
   }
+
   await nativeInitPromise;
 }
 
 function getErrorCode(err: unknown): string {
-  if (err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string') {
+  if (
+    err &&
+    typeof err === 'object' &&
+    'code' in err &&
+    typeof (err as { code?: unknown }).code === 'string'
+  ) {
     return (err as { code: string }).code;
   }
+
   return '';
 }
 
 export function isUserCanceledGoogleSignIn(err: unknown): boolean {
   const code = getErrorCode(err).toLowerCase();
-  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  const msg = (
+    err instanceof Error ? err.message : String(err || '')
+  ).toLowerCase();
+
   return (
     code.includes('popup-closed-by-user') ||
     code.includes('cancelled-popup-request') ||
@@ -73,11 +89,15 @@ export function formatGoogleSignInError(err: unknown): string {
     lower.includes('developer_error') ||
     lower.includes('10:')
   ) {
-    return 'Android Google Sign-In needs your APK SHA-1 fingerprint added in Firebase Console (package: com.emmanueltech.chathub). Copy the SHA-1 from your GitHub Actions build summary, add it to Firebase, and try again.';
+    return 'Android Google Sign-In needs your APK SHA-1 fingerprint added in Firebase Console (package: com.emmanueltech.chathub). Add the correct SHA-1 and SHA-256 fingerprints in Firebase project settings, then try again.';
   }
 
   if (lower.includes('unauthorized-domain')) {
-    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    const host =
+      typeof window !== 'undefined'
+        ? window.location.hostname
+        : 'this domain';
+
     return `This domain (${host}) is not authorized for Google sign-in yet. Add it under Firebase Console → Authentication → Settings → Authorized domains, then try again.`;
   }
 
@@ -86,15 +106,18 @@ export function formatGoogleSignInError(err: unknown): string {
   }
 
   if (lower.includes('popup-blocked')) {
-    return 'Your browser blocked the Google sign-in popup. Please allow popups for this site (or open Chathub in a new browser tab) and try again.';
+    return 'Your browser blocked the Google sign-in popup. Please allow popups for this site or open ChatHub in a new browser tab and try again.';
   }
 
   if (lower.includes('web-storage-unsupported')) {
-    return 'Browser storage or cookies are blocked. Please enable cookies or open Chathub in a regular browser tab and try again.';
+    return 'Browser storage or cookies are blocked. Please enable cookies or open ChatHub in a regular browser tab and try again.';
   }
 
-  if (lower.includes('missing initial state') || lower.includes('sessionstorage')) {
-    return 'This browser session could not complete the redirect sign-in. Please rebuild and install the latest Chathub APK with native Google Sign-In.';
+  if (
+    lower.includes('missing initial state') ||
+    lower.includes('sessionstorage')
+  ) {
+    return 'This browser session could not complete redirect sign-in. Please use the latest ChatHub APK with native Google Sign-In.';
   }
 
   if (lower.includes('network')) {
@@ -112,18 +135,22 @@ export function formatGoogleSignInError(err: unknown): string {
   }
 
   if (code) {
-    return `Google sign-in failed (${code}). Please allow popups/cookies or open Chathub in a new tab and try again.`;
+    return `Google sign-in failed (${code}). Please allow popups and cookies or open ChatHub in a new tab and try again.`;
   }
 
   return raw
     ? `Google sign-in failed: ${raw}`
-    : 'Could not complete Google sign-in. Please allow popups and try again.';
+    : 'Could not complete Google sign-in. Please try again.';
 }
 
 /**
- * Signs in with Google using native Android/iOS Credential Manager inside the
- * Capacitor APK (avoiding Chrome redirect & "missing initial state" errors),
- * and standard Firebase popup sign-in on web browsers.
+ * Signs in using native Google authentication on Android/iOS.
+ * Uses Firebase popup authentication on web browsers.
+ *
+ * IMPORTANT:
+ * Do not add custom Google scopes here.
+ * The Android plugin configuration does not support them
+ * without additional MainActivity implementation.
  */
 export async function signInWithGoogleUnified(): Promise<UserCredential> {
   if (!isNativeMobileApp()) {
@@ -135,30 +162,42 @@ export async function signInWithGoogleUnified(): Promise<UserCredential> {
   const res = await SocialLogin.login({
     provider: 'google',
     options: {
-      scopes: ['email', 'profile'],
       style: 'standard',
       filterByAuthorizedAccounts: false,
     },
   });
 
-  if (res.result.responseType !== 'online' || !res.result.idToken) {
-    throw new Error('Google did not return a valid ID token. Please try again.');
+  if (
+    res.result.responseType !== 'online' ||
+    !res.result.idToken
+  ) {
+    throw new Error(
+      'Google did not return a valid ID token. Please try again.'
+    );
   }
 
-  const credential = GoogleAuthProvider.credential(res.result.idToken);
+  const credential = GoogleAuthProvider.credential(
+    res.result.idToken
+  );
+
   return signInWithCredential(auth, credential);
 }
 
 /**
- * Clears the native Google session on sign-out so the user can pick a different
- * Gmail account next time inside the APK.
+ * Clears the native Google session on sign-out.
  */
 export async function signOutGoogleNative(): Promise<void> {
-  if (!isNativeMobileApp()) return;
+  if (!isNativeMobileApp()) {
+    return;
+  }
+
   try {
     await ensureNativeGoogleReady();
-    await SocialLogin.logout({ provider: 'google' });
+
+    await SocialLogin.logout({
+      provider: 'google',
+    });
   } catch {
-    // Ignore native logout errors when already signed out
+    // Ignore native logout errors when already signed out.
   }
 }
