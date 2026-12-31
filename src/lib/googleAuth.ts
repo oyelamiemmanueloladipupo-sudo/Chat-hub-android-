@@ -38,20 +38,34 @@ async function ensureNativeGoogleReady(): Promise<void> {
   await nativeInitPromise;
 }
 
+function getErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string') {
+    return (err as { code: string }).code;
+  }
+  return '';
+}
+
 export function isUserCanceledGoogleSignIn(err: unknown): boolean {
+  const code = getErrorCode(err).toLowerCase();
   const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
   return (
+    code.includes('popup-closed-by-user') ||
+    code.includes('cancelled-popup-request') ||
     msg.includes('popup-closed-by-user') ||
+    msg.includes('cancelled-popup-request') ||
     msg.includes('cancelled') ||
     msg.includes('canceled') ||
     msg.includes('user canceled') ||
-    msg.includes('no credential available') === false && msg.includes('abort')
+    (!msg.includes('no credential available') && msg.includes('abort'))
   );
 }
 
 export function formatGoogleSignInError(err: unknown): string {
+  const code = getErrorCode(err);
   const raw = err instanceof Error ? err.message : String(err || '');
-  const lower = raw.toLowerCase();
+  const lower = `${code} ${raw}`.toLowerCase();
+
+  console.warn('Google sign-in failed:', code || '(no code)', raw);
 
   if (
     raw.includes('28444') ||
@@ -62,8 +76,25 @@ export function formatGoogleSignInError(err: unknown): string {
     return 'Android Google Sign-In needs your APK SHA-1 fingerprint added in Firebase Console (package: com.emmanueltech.chathub). Copy the SHA-1 from your GitHub Actions build summary, add it to Firebase, and try again.';
   }
 
+  if (lower.includes('unauthorized-domain')) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `This domain (${host}) is not authorized for Google sign-in yet. Add it under Firebase Console → Authentication → Settings → Authorized domains, then try again.`;
+  }
+
+  if (lower.includes('operation-not-allowed')) {
+    return 'Google sign-in is not enabled in Firebase Console yet. Turn on Google under Authentication → Sign-in method.';
+  }
+
+  if (lower.includes('popup-blocked')) {
+    return 'Your browser blocked the Google sign-in popup. Please allow popups for this site (or open Chathub in a new browser tab) and try again.';
+  }
+
+  if (lower.includes('web-storage-unsupported')) {
+    return 'Browser storage or cookies are blocked. Please enable cookies or open Chathub in a regular browser tab and try again.';
+  }
+
   if (lower.includes('missing initial state') || lower.includes('sessionstorage')) {
-    return 'This browser session could not complete the redirect sign-in. Please update to the latest Chathub APK with native Google Sign-In.';
+    return 'This browser session could not complete the redirect sign-in. Please rebuild and install the latest Chathub APK with native Google Sign-In.';
   }
 
   if (lower.includes('network')) {
@@ -80,7 +111,13 @@ export function formatGoogleSignInError(err: unknown): string {
       : 'Could not complete Google sign-in on this device. Please try again.';
   }
 
-  return 'Could not complete Google sign-in. Please allow popups and try again.';
+  if (code) {
+    return `Google sign-in failed (${code}). Please allow popups/cookies or open Chathub in a new tab and try again.`;
+  }
+
+  return raw
+    ? `Google sign-in failed: ${raw}`
+    : 'Could not complete Google sign-in. Please allow popups and try again.';
 }
 
 /**
