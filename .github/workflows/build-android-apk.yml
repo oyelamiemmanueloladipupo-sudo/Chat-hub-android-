@@ -59,25 +59,49 @@ jobs:
             "build-tools;35.0.0"
 
       - name: Install web dependencies
-        run: npm install --legacy-peer-deps
+        run: |
+          npm install --legacy-peer-deps
+          npm ls typescript
+
+      - name: Verify TypeScript version
+        run: |
+          node -e "
+            const ts = require('typescript');
+            console.log('TypeScript version:', ts.version);
+            if (!ts.version.startsWith('5.9.')) {
+              console.error('Expected TypeScript 5.9.x');
+              process.exit(1);
+            }
+          "
 
       - name: Build Chat Hub web app
         env:
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
         run: npm run build
 
-      - name: Generate Android project and configure app
+      - name: Verify Capacitor configuration
+        run: |
+          if [ ! -f capacitor.config.ts ] && \
+             [ ! -f capacitor.config.json ]; then
+            echo "ERROR: Capacitor configuration not found."
+            exit 1
+          fi
+
+      - name: Install and verify Capacitor
+        run: |
+          npm install --no-save --legacy-peer-deps \
+            @capacitor/core@7 \
+            @capacitor/cli@7 \
+            @capacitor/android@7
+
+          npx cap --version
+
+      - name: Generate Android project and configure Chat Hub
         env:
           CHATHUB_VERSION_CODE: ${{ inputs.version_code || github.run_number }}
           CHATHUB_VERSION_NAME: ${{ inputs.version_name || '1.0.0' }}
         run: |
           set -euo pipefail
-
-          if [ ! -f "capacitor.config.ts" ] && \
-             [ ! -f "capacitor.config.json" ]; then
-            echo "ERROR: Capacitor configuration not found."
-            exit 1
-          fi
 
           if [ ! -d android ]; then
             npx cap add android
@@ -102,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          mkdir -p signing-artifact
+          mkdir -p signing-artifact release
 
           KS_PATH="$RUNNER_TEMP/chathub-release.keystore"
 
@@ -132,7 +156,7 @@ jobs:
             INITIAL_KEY_CREATED=false
 
           elif [ "$SECRET_COUNT" -eq 0 ]; then
-            echo "Generating the first permanent Chat Hub signing key."
+            echo "Generating first permanent Chat Hub signing key."
 
             STORE_PASS="$(openssl rand -hex 24)"
             KEY_PASS="$STORE_PASS"
@@ -149,7 +173,8 @@ jobs:
               -keypass "$KEY_PASS" \
               -dname "CN=Chat Hub, OU=Mobile, O=Emmanuel Tech, L=Lagos, C=NG"
 
-            cp "$KS_PATH" signing-artifact/chathub-release.keystore
+            cp "$KS_PATH" \
+              signing-artifact/chathub-release.keystore
 
             base64 -w 0 "$KS_PATH" \
               > signing-artifact/keystore-base64.txt
@@ -163,23 +188,21 @@ jobs:
           Key password: $KEY_PASS
 
           IMPORTANT:
-          Keep this information private.
-          Never lose the keystore or its passwords.
+          Keep these details private.
+          Never lose this keystore.
           Use this same key for all future Chat Hub updates.
           EOF
 
             INITIAL_KEY_CREATED=true
 
           else
-            echo "ERROR: Some signing secrets are missing."
-            echo "Configure all four secrets or none."
+            echo "ERROR: Only some signing secrets are configured."
+            echo "Configure all four signing secrets or none."
             exit 1
           fi
 
           echo "initial_key_created=$INITIAL_KEY_CREATED" \
             >> "$GITHUB_OUTPUT"
-
-          echo "Preparing Android release build."
 
           cd android
 
@@ -197,20 +220,22 @@ jobs:
           APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
 
           if [ ! -f "$APK_PATH" ]; then
-            echo "ERROR: Expected signed APK was not found."
-            find android/app/build/outputs -type f -name "*.apk"
+            echo "ERROR: Expected release APK not found."
+
+            find android/app/build/outputs \
+              -type f -name "*.apk"
+
             exit 1
           fi
 
-          mkdir -p release
-
-          cp "$APK_PATH" release/Chathub-Release-Signed.apk
+          cp "$APK_PATH" \
+            release/Chathub-Release-Signed.apk
 
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" \
             -name apksigner | sort -V | tail -n 1)"
 
           if [ -z "$APKSIGNER" ]; then
-            echo "ERROR: apksigner was not found."
+            echo "ERROR: apksigner not found."
             exit 1
           fi
 
