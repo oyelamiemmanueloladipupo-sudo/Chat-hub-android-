@@ -55,12 +55,13 @@ jobs:
 
           sdkmanager \
             "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+            "platforms;android-36" \
+            "build-tools;36.0.0"
 
       - name: Install web dependencies
         run: |
           npm install --legacy-peer-deps
+
           npm ls typescript
           npm ls @aparajita/capacitor-biometric-auth
 
@@ -125,6 +126,113 @@ jobs:
           node scripts/setup-android-manifest.mjs
 
           echo "Android project configuration completed."
+
+      - name: Update Android Gradle Plugin and compile SDK
+        run: |
+          set -euo pipefail
+
+          echo "Updating Android Gradle Plugin to 8.9.1..."
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("android")
+
+          files = [
+              root / "build.gradle",
+              root / "build.gradle.kts",
+              root / "settings.gradle",
+              root / "settings.gradle.kts",
+              root / "app" / "build.gradle",
+              root / "app" / "build.gradle.kts",
+          ]
+
+          for file in files:
+              if not file.exists():
+                  continue
+
+              content = file.read_text()
+
+              content = re.sub(
+                  r'(com\.android\.tools\.build:gradle:)8\.7\.2',
+                  r'\g<1>8.9.1',
+                  content
+              )
+
+              content = re.sub(
+                  r'(com\.android\.application["\']?\s*(?:\)|version)\s*["\']?)8\.7\.2',
+                  r'\g<1>8.9.1',
+                  content
+              )
+
+              content = re.sub(
+                  r'(id\s*["\']com\.android\.application["\']\s*version\s*["\'])8\.7\.2',
+                  r'\g<1>8.9.1',
+                  content
+              )
+
+              content = re.sub(
+                  r'compileSdkVersion\s*=?\s*35',
+                  'compileSdkVersion 36',
+                  content
+              )
+
+              content = re.sub(
+                  r'compileSdk\s*=\s*35',
+                  'compileSdk = 36',
+                  content
+              )
+
+              file.write_text(content)
+
+          print("Gradle configuration update completed.")
+          PY
+
+          echo "Checking Android Gradle Plugin configuration..."
+
+          grep -R -n "8.9.1" \
+            android/build.gradle \
+            android/settings.gradle \
+            android/app/build.gradle \
+            2>/dev/null || true
+
+          echo "Checking compile SDK configuration..."
+
+          grep -R -n "compileSdk" \
+            android/app/build.gradle \
+            android/app/build.gradle.kts \
+            2>/dev/null || true
+
+      - name: Verify Android build configuration
+        run: |
+          set -euo pipefail
+
+          if [ ! -f android/gradlew ]; then
+            echo "ERROR: Android Gradle wrapper not found."
+            exit 1
+          fi
+
+          chmod +x android/gradlew
+
+          if ! grep -R -q "8.9.1" \
+            android/build.gradle \
+            android/settings.gradle \
+            android/app/build.gradle \
+            2>/dev/null; then
+            echo "ERROR: Android Gradle Plugin 8.9.1 was not configured."
+            exit 1
+          fi
+
+          if ! grep -qE 'compileSdk(Version)?[[:space:]]*(=[[:space:]]*)?36' \
+            android/app/build.gradle \
+            android/app/build.gradle.kts \
+            2>/dev/null; then
+            echo "ERROR: compileSdk 36 was not configured."
+            exit 1
+          fi
+
+          echo "Android build configuration verified."
 
       - name: Prepare signing key and build signed APK
         id: signing
@@ -216,8 +324,6 @@ jobs:
 
           cd android
 
-          chmod +x gradlew
-
           export CHATHUB_KEYSTORE_PATH="$KS_PATH"
           export CHATHUB_KEYSTORE_PASSWORD="$STORE_PASS"
           export CHATHUB_KEY_ALIAS="$KEY_ALIAS"
@@ -231,10 +337,7 @@ jobs:
 
           if [ ! -f "$APK_PATH" ]; then
             echo "ERROR: Expected release APK not found."
-
-            find android/app/build/outputs \
-              -type f -name "*.apk"
-
+            find android/app/build/outputs -type f -name "*.apk"
             exit 1
           fi
 
@@ -267,19 +370,10 @@ jobs:
           echo "sha1_fingerprint=$SHA1_COLON" >> "$GITHUB_OUTPUT"
           echo "sha256_fingerprint=$SHA256_COLON" >> "$GITHUB_OUTPUT"
 
-          if [ -f signing-artifact/KEEP-THIS-SIGNING-INFO.txt ]; then
-            cat >> signing-artifact/KEEP-THIS-SIGNING-INFO.txt <<EOF
-
-          FIREBASE ANDROID GOOGLE SIGN-IN FINGERPRINTS
-          Package name: com.emmanueltech.chathub
-          SHA-1:   $SHA1_COLON
-          SHA-256: $SHA256_COLON
-          EOF
-          fi
-
           echo "Chat Hub APK signed and verified successfully."
+
           echo "Package: com.emmanueltech.chathub"
-          echo "SHA-1:   $SHA1_COLON"
+          echo "SHA-1: $SHA1_COLON"
           echo "SHA-256: $SHA256_COLON"
 
           rm -f "$KS_PATH"
@@ -298,12 +392,9 @@ jobs:
           echo "### Chat Hub Release APK" >> "$GITHUB_STEP_SUMMARY"
           echo "- APK: Chathub-Release-Signed.apk" >> "$GITHUB_STEP_SUMMARY"
           echo "- Signing verification: completed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Signing mode: ${{ steps.signing.outputs.initial_key_created == 'true' && 'New permanent key generated' || 'Existing permanent key' }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "### Firebase Google Sign-In Fingerprints" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Package name:** \`com.emmanueltech.chathub\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **SHA-1:** \`${{ steps.signing.outputs.sha1_fingerprint }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **SHA-256:** \`${{ steps.signing.outputs.sha256_fingerprint }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Package: com.emmanueltech.chathub" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SHA-1: ${{ steps.signing.outputs.sha1_fingerprint }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SHA-256: ${{ steps.signing.outputs.sha256_fingerprint }}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
