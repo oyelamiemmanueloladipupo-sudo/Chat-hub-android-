@@ -1,11 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
-import {
-  ConfirmationResult,
-  RecaptchaVerifier,
-  signInWithPhoneNumber,
-  signInWithPopup,
-} from 'firebase/auth';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowLeft,
@@ -16,17 +10,18 @@ import {
   Image as ImageIcon,
   Laptop,
   Mail,
-  MessageSquare,
   RefreshCw,
   ShieldCheck,
   Smartphone,
   X,
 } from 'lucide-react';
-import { auth, db, googleProvider } from '../firebase';
+import { auth, db } from '../firebase';
 import {
-  buildSmsVerificationHref,
-  isAdminPhoneNumber,
-} from '../lib/constants';
+  formatGoogleSignInError,
+  isUserCanceledGoogleSignIn,
+  signInWithGoogleUnified,
+} from '../lib/googleAuth';
+import { isAdminPhoneNumber } from '../lib/constants';
 import {
   Country,
   detectUserCountry,
@@ -52,13 +47,7 @@ interface WelcomeAuthViewProps {
   initialLinkSessionId?: string | null;
 }
 
-type Stage = 'welcome' | 'laptop_qr' | 'phone_entry' | 'phone_verify' | 'link_gmail';
-
-declare global {
-  interface Window {
-    chathubRecaptchaVerifier?: RecaptchaVerifier | null;
-  }
-}
+type Stage = 'welcome' | 'laptop_qr' | 'phone_entry' | 'link_gmail';
 
 export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
   onCompleteAuth,
@@ -79,14 +68,6 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
   const [copiedSession, setCopiedSession] = useState(false);
   const galleryRef = useRef<HTMLInputElement | null>(null);
 
-  // SMS OTP verification state
-  const [sendingSms, setSendingSms] = useState(false);
-  const [verifyingOtp, setVerifyingOtp] = useState(false);
-  const [smsMode, setSmsMode] = useState<'firebase' | 'fallback'>('firebase');
-  const [smsNotice, setSmsNotice] = useState<string | null>(null);
-  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
-  const [generatedOtp, setGeneratedOtp] = useState('');
-  const [otpInput, setOtpInput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -102,19 +83,6 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     setCountry(next);
     saveUserCountryIso(next.iso);
   };
-
-  const clearRecaptcha = () => {
-    try {
-      window.chathubRecaptchaVerifier?.clear();
-    } catch {
-      // Ignore cleanup error
-    }
-    window.chathubRecaptchaVerifier = null;
-  };
-
-  useEffect(() => {
-    return () => clearRecaptcha();
-  }, []);
 
   const initQrSession = async () => {
     setQrLoading(true);
@@ -195,10 +163,9 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
     if (compact) setAvatarUrl(compact);
   };
 
-  const handleSendOtp = async (e: React.FormEvent) => {
+  const handleProfileAndGmailSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSmsNotice(null);
 
     const formatted = formatInternationalPhone(phone, country);
     const digitsOnly = formatted.replace(/\D/g, '');
@@ -212,90 +179,25 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
       return;
     }
 
-    setSendingSms(true);
-    setOtpInput('');
-
-    // Attempt live carrier SMS delivery via Firebase Phone Auth first
-    try {
-      clearRecaptcha();
-      const verifier = new RecaptchaVerifier(auth, 'chathub-recaptcha-container', {
-        size: 'invisible',
-      });
-      window.chathubRecaptchaVerifier = verifier;
-      const result = await signInWithPhoneNumber(auth, formatted, verifier);
-      setConfirmationResult(result);
-      setSmsMode('firebase');
-      setGeneratedOtp('');
-      setSmsNotice(`An SMS verification code has been sent to ${formatted}.`);
-      setStage('phone_verify');
-    } catch (err) {
-      clearRecaptcha();
-      const code = err instanceof Error ? err.message : String(err);
-      const fallbackCode = Math.floor(100000 + Math.random() * 900000).toString();
-      setConfirmationResult(null);
-      setGeneratedOtp(fallbackCode);
-      setSmsMode('fallback');
-      if (code.includes('operation-not-allowed') || code.includes('auth/')) {
-        setSmsNotice(
-          `Direct carrier SMS requires enabling Phone Authentication in Firebase Console. You can tap "Send Code via SMS App" below to dispatch it to ${formatted} and verify now.`,
-        );
-      } else {
-        setSmsNotice(
-          `Tap "Send Code via SMS App" below to dispatch your verification code to ${formatted}.`,
-        );
-      }
-      setStage('phone_verify');
-    } finally {
-      setSendingSms(false);
-    }
+    await handleGoogleSignIn(formatted, nameClean);
   };
 
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const code = otpInput.trim();
-    if (code.length < 6) {
-      setError('Enter the full 6-digit verification code.');
-      return;
-    }
-
-    if (smsMode === 'firebase' && confirmationResult) {
-      setVerifyingOtp(true);
-      try {
-        await confirmationResult.confirm(code);
-        setStage('link_gmail');
-      } catch {
-        setError('Invalid SMS code. Please check the message sent to your phone and try again.');
-      } finally {
-        setVerifyingOtp(false);
-      }
-      return;
-    }
-
-    if (code !== generatedOtp) {
-      setError('That verification code does not match. Check the 6-digit code shown above.');
-      return;
-    }
-    setStage('link_gmail');
-  };
-
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (verifiedPhone?: string, verifiedName?: string) => {
     setBusy(true);
     setError(null);
     try {
-      const result = await signInWithPopup(auth, googleProvider);
+      const result = await signInWithGoogleUnified();
       const user = result.user;
       await onCompleteAuth({
-        phone: e164Phone || phone.trim(),
-        displayName: displayName.trim() || user.displayName || 'Chathub User',
+        phone: verifiedPhone || e164Phone || phone.trim(),
+        displayName: verifiedName || displayName.trim() || user.displayName || 'Chathub User',
         phoneVerified: true,
         avatarUrl: avatarUrl || undefined,
         linkedFromSession: initialLinkSessionId || qrSession?.sessionId,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in was canceled.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setError('Could not complete Google sign-in. Please allow popups and try again.');
+      if (!isUserCanceledGoogleSignIn(err)) {
+        setError(formatGoogleSignInError(err));
       }
     } finally {
       setBusy(false);
@@ -391,9 +293,6 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
 
   return (
     <div className="min-h-screen w-full flex flex-col justify-between bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Invisible reCAPTCHA container for Firebase Phone Auth SMS */}
-      <div id="chathub-recaptcha-container" />
-
       <header className="flex items-center justify-between px-6 sm:px-10 py-4 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
         <button
           type="button"
@@ -550,7 +449,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               Set up your profile
             </h2>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Add a profile photo if you like, then enter your phone number to receive your SMS verification code.
+              Add a profile photo and your phone number, then verify both your number and account together using your Gmail.
             </p>
 
             {/* Optional Profile Picture Picker */}
@@ -599,7 +498,7 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
               </div>
             </div>
 
-            <form onSubmit={(e) => void handleSendOtp(e)} className="mt-5 space-y-4">
+            <form onSubmit={(e) => void handleProfileAndGmailSignIn(e)} className="mt-5 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Full Name
@@ -634,83 +533,22 @@ export const WelcomeAuthView: React.FC<WelcomeAuthViewProps> = ({
                 )}
               </div>
 
-              {error && <p className="text-xs font-medium text-red-600">{error}</p>}
-
-              <button
-                type="submit"
-                disabled={sendingSms}
-                className="w-full rounded-xl bg-blue-600 py-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors min-h-[48px]"
-              >
-                {sendingSms ? 'Sending SMS Code...' : 'Send SMS Verification Code'}
-              </button>
-            </form>
-          </div>
-        )}
-
-        {stage === 'phone_verify' && (
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-7 sm:p-9 shadow-sm">
-            <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-              Enter 6-digit SMS code
-            </h2>
-            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-              Verifying{' '}
-              <strong className="font-mono text-slate-900 dark:text-white">
-                {country.flag} {e164Phone || phone}
-              </strong>{' '}
-              <span className="text-slate-500">({country.name})</span>
-            </p>
-
-            {smsNotice && (
-              <div className="mt-4 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-900 p-3.5 text-xs leading-relaxed text-blue-900 dark:text-blue-200">
-                {smsNotice}
-                {smsMode === 'fallback' && generatedOtp && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-blue-200/70 dark:border-blue-800">
-                    <span>
-                      Code:{' '}
-                      <strong className="font-mono text-base tracking-widest tabular-nums">
-                        {generatedOtp}
-                      </strong>
-                    </span>
-                    <a
-                      href={buildSmsVerificationHref(e164Phone || phone, generatedOtp)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-                    >
-                      <MessageSquare className="h-3.5 w-3.5" />
-                      Send Code via SMS App
-                    </a>
-                  </div>
-                )}
+              <div className="rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-100 dark:border-blue-900 px-3.5 py-3 flex items-start gap-2.5 text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+                <Mail className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                <span>
+                  No SMS needed — your Gmail verifies your identity and links your phone number in one quick step.
+                </span>
               </div>
-            )}
 
-            <form onSubmit={(e) => void handleVerifyOtp(e)} className="mt-5 space-y-4">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                required
-                value={otpInput}
-                onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
-                placeholder="000000"
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-4 py-3.5 text-center font-mono text-2xl font-bold tracking-[0.4em] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 tabular-nums"
-              />
               {error && <p className="text-xs font-medium text-red-600">{error}</p>}
+
               <button
                 type="submit"
-                disabled={verifyingOtp}
-                className="w-full rounded-xl bg-blue-600 py-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors min-h-[48px]"
+                disabled={busy}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-3.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors min-h-[50px]"
               >
-                {verifyingOtp ? 'Verifying...' : 'Verify Number'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearRecaptcha();
-                  setStage('phone_entry');
-                }}
-                className="w-full text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 py-2"
-              >
-                Change phone number or resend SMS
+                <ShieldCheck className="h-4 w-4" />
+                {busy ? 'Verifying with Google...' : 'Verify with Google / Gmail'}
               </button>
             </form>
           </div>

@@ -239,12 +239,34 @@ jobs:
             exit 1
           fi
 
-          "$APKSIGNER" verify \
+          CERT_OUTPUT="$("$APKSIGNER" verify \
             --verbose \
             --print-certs \
-            release/Chathub-Release-Signed.apk
+            release/Chathub-Release-Signed.apk)"
+          echo "$CERT_OUTPUT"
+
+          SHA1_RAW="$(echo "$CERT_OUTPUT" | grep -i 'SHA-1 digest:' | head -n 1 | sed -E 's/.*SHA-1 digest:[[:space:]]*//I' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+          SHA256_RAW="$(echo "$CERT_OUTPUT" | grep -i 'SHA-256 digest:' | head -n 1 | sed -E 's/.*SHA-256 digest:[[:space:]]*//I' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+          SHA1_COLON="$(echo "$SHA1_RAW" | sed 's/\(..\)/\1:/g; s/:$//')"
+          SHA256_COLON="$(echo "$SHA256_RAW" | sed 's/\(..\)/\1:/g; s/:$//')"
+
+          echo "sha1_fingerprint=$SHA1_COLON" >> "$GITHUB_OUTPUT"
+          echo "sha256_fingerprint=$SHA256_COLON" >> "$GITHUB_OUTPUT"
+
+          if [ -f signing-artifact/KEEP-THIS-SIGNING-INFO.txt ]; then
+            cat >> signing-artifact/KEEP-THIS-SIGNING-INFO.txt <<EOF
+
+          FIREBASE ANDROID GOOGLE SIGN-IN FINGERPRINTS
+          Package name: com.emmanueltech.chathub
+          SHA-1:   $SHA1_COLON
+          SHA-256: $SHA256_COLON
+          EOF
+          fi
 
           echo "Chat Hub APK signed and verified successfully."
+          echo "Package: com.emmanueltech.chathub"
+          echo "SHA-1:   $SHA1_COLON"
+          echo "SHA-256: $SHA256_COLON"
 
           rm -f "$KS_PATH"
 
@@ -263,6 +285,11 @@ jobs:
           echo "- APK: Chathub-Release-Signed.apk" >> "$GITHUB_STEP_SUMMARY"
           echo "- Signing verification: completed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Signing mode: ${{ steps.signing.outputs.initial_key_created == 'true' && 'New permanent key generated' || 'Existing permanent key' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Firebase Google Sign-In Fingerprints" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Package name:** \`com.emmanueltech.chathub\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **SHA-1:** \`${{ steps.signing.outputs.sha1_fingerprint }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **SHA-256:** \`${{ steps.signing.outputs.sha256_fingerprint }}\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4

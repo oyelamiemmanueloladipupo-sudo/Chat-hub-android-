@@ -31,6 +31,7 @@ import {
   saveCachedUserAccount,
   seedStarterWorkspace,
 } from './lib/firestoreService';
+import { signOutGoogleNative } from './lib/googleAuth';
 import {
   BackupSnapshot,
   Broadcast,
@@ -402,6 +403,7 @@ function ChathubShell() {
   };
 
   const handleSignOut = async () => {
+    await signOutGoogleNative();
     await signOut(auth);
     localStorage.removeItem('chathub_phone');
     localStorage.removeItem('chathub_name');

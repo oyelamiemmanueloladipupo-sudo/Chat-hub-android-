@@ -103,9 +103,3 @@ export function toE164Phone(raw: string, defaultCountryCode = '+234'): string {
       : digits;
   return `${defaultCountryCode}${national}`;
 }
-
-export function buildSmsVerificationHref(phone: string, code: string): string {
-  const body = `Your Chathub verification code is ${code}. Do not share this code with anyone.`;
-  return `sms:${encodeURIComponent(phone)}?body=${encodeURIComponent(body)}`;
-}
-

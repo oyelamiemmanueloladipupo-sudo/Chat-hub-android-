@@ -29,4 +29,12 @@ To sign every future version with the **same** key (so phones update smoothly wi
    - `ANDROID_KEY_PASSWORD` — your key password
 4. *(Optional)* Add `VITE_API_BASE_URL` pointing to your live published Chathub server URL so `chathub.ai` connects inside the APK.
 
-**Keep `chathub-release.keystore` and its passwords backed up safely** — never commit the keystore file into your repository.
+## Enable Native Google Sign-In Inside the APK (One-Time Setup)
+Chathub uses native Android Google Sign-In (Credential Manager) inside the APK so it never opens Chrome or shows `"missing initial state"`. Register your APK signing key once in Firebase:
+
+1. After building the APK on GitHub Actions, open the completed workflow run and copy the **SHA-1** fingerprint from the **Summary** page (also saved in `KEEP-THIS-SIGNING-INFO.txt` if a new permanent key was created).
+2. Open **Firebase Console → Project `gen-lang-client-0259619542` → Project Settings → Your apps → Add app → Android**.
+3. Enter package name **`com.emmanueltech.chathub`**, paste the **SHA-1** (and optional **SHA-256**) fingerprint, and save. *(No `google-services.json` is needed for native Google Sign-In.)*
+
+**Keep `chathub-release.keystore` and its passwords backed up safely** — never commit the keystore file into your repository, and reuse the same permanent key so your SHA-1 never changes between updates.
+

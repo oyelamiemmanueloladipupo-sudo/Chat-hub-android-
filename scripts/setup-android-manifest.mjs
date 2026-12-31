@@ -124,3 +124,32 @@ if (fs.existsSync(appGradlePath)) {
   console.log('Configured release signing and versioning in android/app/build.gradle.');
 }
 
+// Configure @capgo/capacitor-social-login to bundle only Google Sign-In (keeps APK lean & clean)
+const gradlePropsPath = path.resolve('android/gradle.properties');
+if (fs.existsSync(gradlePropsPath)) {
+  let props = fs.readFileSync(gradlePropsPath, 'utf8');
+  const flags = [
+    ['socialLogin.google.include', 'true'],
+    ['socialLogin.facebook.include', 'false'],
+    ['socialLogin.apple.include', 'false'],
+    ['socialLogin.twitter.include', 'false'],
+  ];
+  let updated = false;
+  for (const [key, value] of flags) {
+    const regex = new RegExp(`^${key.replace(/\./g, '\\.')}=.*$`, 'm');
+    if (regex.test(props)) {
+      const next = props.replace(regex, `${key}=${value}`);
+      if (next !== props) {
+        props = next;
+        updated = true;
+      }
+    } else {
+      props = `${props.trimEnd()}\n${key}=${value}\n`;
+      updated = true;
+    }
+  }
+  if (updated) {
+    fs.writeFileSync(gradlePropsPath, props, 'utf8');
+    console.log('Configured socialLogin Gradle flags (Google only) in android/gradle.properties.');
+  }
+}
