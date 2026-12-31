@@ -1,24 +1,33 @@
-name: Build Chathub Release Signed APK
+
+name: Build Chat Hub Release Signed APK
 
 on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'App version name (e.g. 1.0.0)'
+        description: "App version name"
         required: false
-        default: '1.0.0'
+        default: "1.0.0"
+        type: string
       version_code:
-        description: 'Numeric version code (defaults to workflow run number)'
+        description: "Numeric version code"
         required: false
-        default: ''
+        default: ""
+        type: string
+
   push:
     branches:
       - main
       - master
 
+permissions:
+  contents: read
+
 jobs:
   build-release-apk:
+    name: Build Chat Hub Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -27,113 +36,213 @@ jobs:
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: "22"
 
-      - name: Set up Java 21 (Temurin)
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses || true
+
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Build Chathub web app
+      - name: Build Chat Hub web app
         env:
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
         run: npm run build
 
-      - name: Install Capacitor Android packages
-        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-
-      - name: Generate Android project and apply Chathub permissions, icons, and signing config
+      - name: Generate Android project and configure app
         env:
-          CHATHUB_VERSION_CODE: ${{ github.event.inputs.version_code || github.run_number }}
-          CHATHUB_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+          CHATHUB_VERSION_CODE: ${{ inputs.version_code || github.run_number }}
+          CHATHUB_VERSION_NAME: ${{ inputs.version_name || '1.0.0' }}
         run: |
-          if [ ! -d "android" ]; then
+          set -euo pipefail
+
+          if [ ! -f "capacitor.config.ts" ] && \
+             [ ! -f "capacitor.config.json" ]; then
+            echo "ERROR: Capacitor configuration not found."
+            exit 1
+          fi
+
+          if [ ! -d android ]; then
             npx cap add android
           fi
+
           npx cap sync android
+
+          if [ ! -f scripts/setup-android-manifest.mjs ]; then
+            echo "ERROR: Android setup script not found."
+            exit 1
+          fi
+
           node scripts/setup-android-manifest.mjs
 
-      - name: Prepare release signing keystore
-        id: keystore
+      - name: Prepare signing key and build signed APK
+        id: signing
         env:
           SECRET_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           SECRET_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          KS_PATH="${{ runner.temp }}/chathub-release.keystore"
-          if [ -n "$SECRET_KEYSTORE_B64" ] && [ -n "$SECRET_STORE_PASS" ] && [ -n "$SECRET_KEY_ALIAS" ] && [ -n "$SECRET_KEY_PASS" ]; then
-            echo "Using permanent release keystore from GitHub Secrets."
-            printf '%s' "$SECRET_KEYSTORE_B64" | base64 --decode > "$KS_PATH"
-            echo "ks_path=$KS_PATH" >> "$GITHUB_OUTPUT"
-            echo "store_pass=$SECRET_STORE_PASS" >> "$GITHUB_OUTPUT"
-            echo "key_alias=$SECRET_KEY_ALIAS" >> "$GITHUB_OUTPUT"
-            echo "key_pass=$SECRET_KEY_PASS" >> "$GITHUB_OUTPUT"
-            echo "mode=permanent" >> "$GITHUB_OUTPUT"
-          else
-            echo "No keystore secrets found — generating a fresh 2048-bit RSA release keystore for this build."
-            RAND_PASS="$(openssl rand -base64 24 | tr -d '=+/\n' | cut -c1-24)"
-            echo "::add-mask::$RAND_PASS"
-            keytool -genkeypair -v \
+          set -euo pipefail
+
+          mkdir -p signing-artifact
+
+          KS_PATH="$RUNNER_TEMP/chathub-release.keystore"
+
+          SECRET_COUNT=0
+
+          for VALUE in \
+            "$SECRET_KEYSTORE_B64" \
+            "$SECRET_STORE_PASS" \
+            "$SECRET_KEY_ALIAS" \
+            "$SECRET_KEY_PASS"
+          do
+            if [ -n "$VALUE" ]; then
+              SECRET_COUNT=$((SECRET_COUNT + 1))
+            fi
+          done
+
+          if [ "$SECRET_COUNT" -eq 4 ]; then
+            echo "Using existing permanent Chat Hub signing key."
+
+            printf '%s' "$SECRET_KEYSTORE_B64" \
+              | base64 --decode > "$KS_PATH"
+
+            STORE_PASS="$SECRET_STORE_PASS"
+            KEY_ALIAS="$SECRET_KEY_ALIAS"
+            KEY_PASS="$SECRET_KEY_PASS"
+
+            INITIAL_KEY_CREATED=false
+
+          elif [ "$SECRET_COUNT" -eq 0 ]; then
+            echo "Generating the first permanent Chat Hub signing key."
+
+            STORE_PASS="$(openssl rand -hex 24)"
+            KEY_PASS="$STORE_PASS"
+            KEY_ALIAS="chathub-release"
+
+            keytool -genkeypair \
+              -v \
               -keystore "$KS_PATH" \
-              -alias chathub-release \
+              -alias "$KEY_ALIAS" \
               -keyalg RSA \
-              -keysize 2048 \
+              -keysize 3072 \
               -validity 10000 \
-              -storepass "$RAND_PASS" \
-              -keypass "$RAND_PASS" \
-              -dname "CN=Chathub, OU=Mobile, O=Emmanuel tech, L=Lagos, C=NG"
-            echo "ks_path=$KS_PATH" >> "$GITHUB_OUTPUT"
-            echo "store_pass=$RAND_PASS" >> "$GITHUB_OUTPUT"
-            echo "key_alias=chathub-release" >> "$GITHUB_OUTPUT"
-            echo "key_pass=$RAND_PASS" >> "$GITHUB_OUTPUT"
-            echo "mode=generated" >> "$GITHUB_OUTPUT"
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Chat Hub, OU=Mobile, O=Emmanuel Tech, L=Lagos, C=NG"
+
+            cp "$KS_PATH" signing-artifact/chathub-release.keystore
+
+            base64 -w 0 "$KS_PATH" \
+              > signing-artifact/keystore-base64.txt
+
+            cat > signing-artifact/KEEP-THIS-SIGNING-INFO.txt <<EOF
+          CHAT HUB PERMANENT SIGNING INFORMATION
+
+          Keystore file: chathub-release.keystore
+          Key alias: $KEY_ALIAS
+          Keystore password: $STORE_PASS
+          Key password: $KEY_PASS
+
+          IMPORTANT:
+          Keep this information private.
+          Never lose the keystore or its passwords.
+          Use this same key for all future Chat Hub updates.
+          EOF
+
+            INITIAL_KEY_CREATED=true
+
+          else
+            echo "ERROR: Some signing secrets are missing."
+            echo "Configure all four secrets or none."
+            exit 1
           fi
 
-      - name: Build Release Signed APK
-        working-directory: android
-        env:
-          CHATHUB_KEYSTORE_PATH: ${{ steps.keystore.outputs.ks_path }}
-          CHATHUB_KEYSTORE_PASSWORD: ${{ steps.keystore.outputs.store_pass }}
-          CHATHUB_KEY_ALIAS: ${{ steps.keystore.outputs.key_alias }}
-          CHATHUB_KEY_PASSWORD: ${{ steps.keystore.outputs.key_pass }}
-        run: |
+          echo "initial_key_created=$INITIAL_KEY_CREATED" \
+            >> "$GITHUB_OUTPUT"
+
+          echo "Preparing Android release build."
+
+          cd android
+
           chmod +x gradlew
+
+          export CHATHUB_KEYSTORE_PATH="$KS_PATH"
+          export CHATHUB_KEYSTORE_PASSWORD="$STORE_PASS"
+          export CHATHUB_KEY_ALIAS="$KEY_ALIAS"
+          export CHATHUB_KEY_PASSWORD="$KEY_PASS"
+
           ./gradlew assembleRelease --no-daemon
 
-      - name: Verify APK signature and copy artifact
-        run: |
-          cp android/app/build/outputs/apk/release/app-release.apk Chathub-Release-Signed.apk
-          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs Chathub-Release-Signed.apk
-          else
-            jarsigner -verify -verbose -certs Chathub-Release-Signed.apk | tail -n 20
+          cd ..
+
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: Expected signed APK was not found."
+            find android/app/build/outputs -type f -name "*.apk"
+            exit 1
           fi
 
-      - name: Remove temporary keystore from runner
-        if: always()
-        run: rm -f "${{ runner.temp }}/chathub-release.keystore"
+          mkdir -p release
+
+          cp "$APK_PATH" release/Chathub-Release-Signed.apk
+
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" \
+            -name apksigner | sort -V | tail -n 1)"
+
+          if [ -z "$APKSIGNER" ]; then
+            echo "ERROR: apksigner was not found."
+            exit 1
+          fi
+
+          "$APKSIGNER" verify \
+            --verbose \
+            --print-certs \
+            release/Chathub-Release-Signed.apk
+
+          echo "Chat Hub APK signed and verified successfully."
+
+          rm -f "$KS_PATH"
+
+      - name: Upload first permanent signing key
+        if: steps.signing.outputs.initial_key_created == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CHATHUB-PERMANENT-SIGNING-KEY
+          path: signing-artifact/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Write build summary
         run: |
-          echo "### Chathub Release Signed APK Built" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **File:** \`Chathub-Release-Signed.apk\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Version:** \`${{ github.event.inputs.version_name || '1.0.0' }}\` (build \`${{ github.event.inputs.version_code || github.run_number }}\`)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Signing mode:** \`${{ steps.keystore.outputs.mode }}\`" >> "$GITHUB_STEP_SUMMARY"
-          if [ "${{ steps.keystore.outputs.mode }}" = "generated" ]; then
-            echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "> Tip: This APK is signed and installs cleanly on Android phones. To update installed apps seamlessly later or publish to Google Play, add permanent keystore secrets as shown in \`ANDROID_APK_GUIDE.md\`." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          echo "### Chat Hub Release APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "- APK: Chathub-Release-Signed.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Signing verification: completed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Signing mode: ${{ steps.signing.outputs.initial_key_created == 'true' && 'New permanent key generated' || 'Existing permanent key' }}" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Release Signed APK artifact
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
           name: Chathub-Release-Signed-APK
-          path: Chathub-Release-Signed.apk
-          retention-days: 30
+          path: release/Chathub-Release-Signed.apk
+          if-no-files-found: error
+          retention-days: 90
