@@ -27,18 +27,18 @@ jobs:
   build-release-apk:
     name: Build Chat Hub Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Set up Java 21
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -51,6 +51,8 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
+          set -euo pipefail
+
           yes | sdkmanager --licenses || true
 
           sdkmanager \
@@ -60,19 +62,20 @@ jobs:
 
       - name: Install web dependencies
         run: |
+          set -euo pipefail
+
           npm install --legacy-peer-deps
 
           npm ls typescript
           npm ls @aparajita/capacitor-biometric-auth
 
-      - name: Verify TypeScript version
+      - name: Verify TypeScript
         run: |
           node -e "
             const ts = require('typescript');
-            console.log('TypeScript version:', ts.version);
+            console.log('TypeScript:', ts.version);
             if (!ts.version.startsWith('5.9.')) {
-              console.error('Expected TypeScript 5.9.x');
-              process.exit(1);
+              throw new Error('Expected TypeScript 5.9.x');
             }
           "
 
@@ -83,14 +86,20 @@ jobs:
 
       - name: Verify Capacitor configuration
         run: |
+          set -euo pipefail
+
           if [ ! -f capacitor.config.ts ] && \
              [ ! -f capacitor.config.json ]; then
             echo "ERROR: Capacitor configuration not found."
             exit 1
           fi
 
-      - name: Install and verify Capacitor
+          echo "Capacitor configuration found."
+
+      - name: Install Capacitor Android dependencies
         run: |
+          set -euo pipefail
+
           npm install --no-save --legacy-peer-deps \
             @capacitor/core@7 \
             @capacitor/cli@7 \
@@ -98,40 +107,35 @@ jobs:
 
           npx cap --version
 
-      - name: Generate Android project and configure Chat Hub
+      - name: Generate Android project and synchronize plugins
         env:
           CHATHUB_VERSION_CODE: ${{ inputs.version_code || github.run_number }}
           CHATHUB_VERSION_NAME: ${{ inputs.version_name || '1.0.0' }}
         run: |
           set -euo pipefail
 
-          echo "Checking native biometric plugin..."
+          echo "Checking biometric plugin..."
 
           npm ls @aparajita/capacitor-biometric-auth
 
           if [ ! -d android ]; then
-            echo "Creating Android project..."
             npx cap add android
           fi
-
-          echo "Synchronizing Capacitor plugins..."
 
           npx cap sync android
 
           if [ ! -f scripts/setup-android-manifest.mjs ]; then
-            echo "ERROR: Android setup script not found."
+            echo "ERROR: Android manifest setup script not found."
             exit 1
           fi
 
           node scripts/setup-android-manifest.mjs
 
-          echo "Android project configuration completed."
+          echo "Android project synchronized."
 
-      - name: Update Android Gradle Plugin and compile SDK
+      - name: Fix Android Gradle Plugin and compile SDK
         run: |
           set -euo pipefail
-
-          echo "Updating Android Gradle Plugin to 8.9.1..."
 
           python3 - <<'PY'
           from pathlib import Path
@@ -139,100 +143,191 @@ jobs:
 
           root = Path("android")
 
-          files = [
-              root / "build.gradle",
-              root / "build.gradle.kts",
-              root / "settings.gradle",
-              root / "settings.gradle.kts",
-              root / "app" / "build.gradle",
-              root / "app" / "build.gradle.kts",
-          ]
+          if not root.exists():
+              raise SystemExit("ERROR: Android project directory not found.")
+
+          files = []
+
+          for pattern in ("*.gradle", "*.gradle.kts", "*.toml"):
+              files.extend(root.rglob(pattern))
+
+          agp_found = False
+          sdk_found = False
 
           for file in files:
-              if not file.exists():
-                  continue
-
               content = file.read_text()
 
-              content = re.sub(
-                  r'(com\.android\.tools\.build:gradle:)8\.7\.2',
+              # Update Android Gradle Plugin dependency declarations.
+              content, count = re.subn(
+                  r'(com\.android\.tools\.build:gradle:)[0-9.]+',
                   r'\g<1>8.9.1',
                   content
               )
 
-              content = re.sub(
-                  r'(com\.android\.application["\']?\s*(?:\)|version)\s*["\']?)8\.7\.2',
+              if count:
+                  agp_found = True
+
+              # Update Android application/library plugin declarations.
+              content, count = re.subn(
+                  r'(id\s*\(?\s*["\']com\.android\.(?:application|library)["\']\s*\)?\s*version\s*["\'])[0-9.]+',
                   r'\g<1>8.9.1',
                   content
               )
 
-              content = re.sub(
-                  r'(id\s*["\']com\.android\.application["\']\s*version\s*["\'])8\.7\.2',
+              if count:
+                  agp_found = True
+
+              # Update common version-catalog AGP declarations.
+              content, count = re.subn(
+                  r'(\bagp\s*=\s*["\'])[0-9.]+',
                   r'\g<1>8.9.1',
                   content
               )
 
-              content = re.sub(
-                  r'compileSdkVersion\s*=?\s*35',
-                  'compileSdkVersion 36',
+              if count:
+                  agp_found = True
+
+              # Update compileSdkVersion declarations.
+              content, count = re.subn(
+                  r'(\bcompileSdkVersion\s*(?:=\s*)?)35\b',
+                  r'\g<1>36',
                   content
               )
 
-              content = re.sub(
-                  r'compileSdk\s*=\s*35',
-                  'compileSdk = 36',
+              if count:
+                  sdk_found = True
+
+              # Update compileSdk declarations.
+              content, count = re.subn(
+                  r'(\bcompileSdk\s*(?:=\s*)?)35\b',
+                  r'\g<1>36',
                   content
               )
+
+              if count:
+                  sdk_found = True
 
               file.write_text(content)
 
-          print("Gradle configuration update completed.")
+          # Confirm existing declarations as well as updated ones.
+          all_text = "\n".join(
+              file.read_text()
+              for file in files
+          )
+
+          if re.search(
+              r'com\.android\.tools\.build:gradle:8\.9\.1',
+              all_text
+          ) or re.search(
+              r'id\s*\(?\s*["\']com\.android\.(?:application|library)["\']\s*\)?\s*version\s*["\']8\.9\.1',
+              all_text
+          ) or re.search(
+              r'\bagp\s*=\s*["\']8\.9\.1',
+              all_text
+          ):
+              agp_found = True
+
+          if re.search(
+              r'\bcompileSdkVersion\s*(?:=\s*)?36\b',
+              all_text
+          ) or re.search(
+              r'\bcompileSdk\s*(?:=\s*)?36\b',
+              all_text
+          ):
+              sdk_found = True
+
+          if not agp_found:
+              raise SystemExit(
+                  "ERROR: Could not configure Android Gradle Plugin 8.9.1."
+              )
+
+          if not sdk_found:
+              raise SystemExit(
+                  "ERROR: Could not configure compileSdk 36."
+              )
+
+          print("Android Gradle Plugin 8.9.1 configured.")
+          print("Android compile SDK 36 configured.")
           PY
 
-          echo "Checking Android Gradle Plugin configuration..."
+      - name: Configure Gradle wrapper
+        run: |
+          set -euo pipefail
 
-          grep -R -n "8.9.1" \
-            android/build.gradle \
-            android/settings.gradle \
-            android/app/build.gradle \
-            2>/dev/null || true
+          WRAPPER="android/gradle/wrapper/gradle-wrapper.properties"
 
-          echo "Checking compile SDK configuration..."
+          if [ ! -f "$WRAPPER" ]; then
+            echo "ERROR: Gradle wrapper properties not found."
+            exit 1
+          fi
 
-          grep -R -n "compileSdk" \
-            android/app/build.gradle \
-            android/app/build.gradle.kts \
-            2>/dev/null || true
+          sed -i \
+            's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.11.1-all.zip#' \
+            "$WRAPPER"
+
+          chmod +x android/gradlew
+
+          echo "Gradle wrapper configured for 8.11.1."
 
       - name: Verify Android build configuration
         run: |
           set -euo pipefail
 
-          if [ ! -f android/gradlew ]; then
-            echo "ERROR: Android Gradle wrapper not found."
-            exit 1
-          fi
+          echo "Checking Android Gradle configuration..."
 
-          chmod +x android/gradlew
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
 
-          if ! grep -R -q "8.9.1" \
-            android/build.gradle \
-            android/settings.gradle \
-            android/app/build.gradle \
-            2>/dev/null; then
-            echo "ERROR: Android Gradle Plugin 8.9.1 was not configured."
-            exit 1
-          fi
+          root = Path("android")
 
-          if ! grep -qE 'compileSdk(Version)?[[:space:]]*(=[[:space:]]*)?36' \
-            android/app/build.gradle \
-            android/app/build.gradle.kts \
-            2>/dev/null; then
-            echo "ERROR: compileSdk 36 was not configured."
-            exit 1
-          fi
+          files = []
 
-          echo "Android build configuration verified."
+          for pattern in ("*.gradle", "*.gradle.kts", "*.toml"):
+              files.extend(root.rglob(pattern))
+
+          all_text = "\n".join(
+              file.read_text()
+              for file in files
+          )
+
+          agp_ok = (
+              "com.android.tools.build:gradle:8.9.1" in all_text
+              or bool(re.search(
+                  r'id\s*\(?\s*["\']com\.android\.(?:application|library)["\']\s*\)?\s*version\s*["\']8\.9\.1',
+                  all_text
+              ))
+              or bool(re.search(
+                  r'\bagp\s*=\s*["\']8\.9\.1',
+                  all_text
+              ))
+          )
+
+          sdk_ok = (
+              bool(re.search(
+                  r'\bcompileSdkVersion\s*(?:=\s*)?36\b',
+                  all_text
+              ))
+              or bool(re.search(
+                  r'\bcompileSdk\s*(?:=\s*)?36\b',
+                  all_text
+              ))
+          )
+
+          if not agp_ok:
+              raise SystemExit(
+                  "ERROR: Android Gradle Plugin 8.9.1 verification failed."
+              )
+
+          if not sdk_ok:
+              raise SystemExit(
+                  "ERROR: compileSdk 36 verification failed."
+              )
+
+          print("Android Gradle Plugin: 8.9.1")
+          print("Compile SDK: 36")
+          print("Configuration verification passed.")
+          PY
 
       - name: Prepare signing key and build signed APK
         id: signing
@@ -305,10 +400,9 @@ jobs:
           Keystore password: $STORE_PASS
           Key password: $KEY_PASS
 
-          IMPORTANT:
           Keep these details private.
           Never lose this keystore.
-          Use this same key for all future Chat Hub updates.
+          Use this same key for future Chat Hub updates.
           EOF
 
             INITIAL_KEY_CREATED=true
@@ -336,7 +430,7 @@ jobs:
           APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
 
           if [ ! -f "$APK_PATH" ]; then
-            echo "ERROR: Expected release APK not found."
+            echo "ERROR: Release APK was not generated."
             find android/app/build/outputs -type f -name "*.apk"
             exit 1
           fi
@@ -389,12 +483,14 @@ jobs:
 
       - name: Write build summary
         run: |
-          echo "### Chat Hub Release APK" >> "$GITHUB_STEP_SUMMARY"
-          echo "- APK: Chathub-Release-Signed.apk" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Signing verification: completed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Package: com.emmanueltech.chathub" >> "$GITHUB_STEP_SUMMARY"
-          echo "- SHA-1: ${{ steps.signing.outputs.sha1_fingerprint }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- SHA-256: ${{ steps.signing.outputs.sha256_fingerprint }}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Chat Hub Release APK"
+            echo "- APK: Chathub-Release-Signed.apk"
+            echo "- Signing verification: completed"
+            echo "- Package: com.emmanueltech.chathub"
+            echo "- SHA-1: ${{ steps.signing.outputs.sha1_fingerprint }}"
+            echo "- SHA-256: ${{ steps.signing.outputs.sha256_fingerprint }}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
